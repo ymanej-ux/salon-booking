@@ -1,5 +1,5 @@
 {
-  "name": "salon-booking-baguio",
+  "name": "salon-booking",
   "private": true,
   "type": "module",
   "scripts": { "test": "node tests/db-rules.mjs && node tests/slots.mjs" },

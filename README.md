@@ -1,6 +1,6 @@
-# Salon Booking Baguio
+# Salon Booking
 
-Online booking for a hair salon in Baguio City. A customer picks a service, a stylist, a date and a free
+Online booking for a hair salon. A customer picks a service, a stylist, a date and a free
 time slot. The owner uses an admin page to see, confirm and cancel bookings. A time slot can never be
 booked twice for the same stylist (the database refuses it).
 

@@ -1,7 +1,7 @@
 {
-  "name": "Salon Booking Baguio",
+  "name": "Salon Booking",
   "short_name": "SalonBook",
-  "description": "Book a hair salon service in Baguio City: choose a service, a stylist, a date and a free time.",
+  "description": "Book a hair salon service: choose a service, a stylist, a date and a free time.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
