@@ -38,12 +38,16 @@ Written for the salon owner and for the developer. Plain words on purpose.
 5. **No two-step login (MFA)** for the owner yet. Use a long, unique password.
 
 ## Owner checklist (things only you can do, in the Supabase dashboard)
-- [ ] **Authentication > Sign In / Providers > "Allow new users to sign up" = OFF.** Only the owner needs an account.
+Status on 2026-12-21. Items marked "checked" were confirmed by `npm run check:live` (20 passed, 0 failed);
+the others cannot be seen from outside, so the owner must confirm them.
+- [x] **Authentication > Sign In / Providers > "Allow new users to sign up" = OFF.** (checked: a stranger cannot create an account)
 - [ ] The owner's password is long (12+ characters) and used nowhere else.
 - [ ] **Security Advisor** (left menu: Advisors) shows no red "RLS disabled" warning for `public` tables.
-- [ ] **Edge Functions > send-confirmation**: "Verify JWT" is ON.
+- [x] **Edge Functions > send-confirmation** is deployed and refuses strangers (checked: HTTP 401). Also confirm "Verify JWT" is ON.
 - [ ] Resend and Supabase accounts use a password manager and two-step login.
-- [ ] Run `supabase-setup.sql` again after any update of this repo (it is safe to run twice).
+- [x] `supabase-setup.sql` was run again after the last update. Run it again after any update of this repo (it is safe to run twice).
+- [ ] **Replace the first Resend key.** The key made by Resend's onboarding page has full access. Create a new one with
+  "Sending access" only, put it in the Supabase Secret `RESEND_API_KEY`, then delete the old key in Resend.
 
 ## How to check there is no secret in GitHub
 Run these in the project folder. Blank output = nothing found.

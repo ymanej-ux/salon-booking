@@ -6,13 +6,26 @@ booked twice for the same stylist (the database refuses it).
 
 Started as a copy of the pickleball booking demo (the original project is unchanged).
 
-## Build steps
-1. Setup (this step)
+## Links
+- Customer page: https://ymanej-ux.github.io/salon-booking/
+- Owner page: https://ymanej-ux.github.io/salon-booking/admin.html
+
+## Build steps (all done)
+1. Setup
 2. Database: services, stylists, bookings, no double booking
 3. Customer booking page
 4. Admin page: see, confirm, cancel
 5. Confirmation email (Supabase Edge Function + Resend)
 6. Security check
+
+## Status (2026-12-21)
+- Live and working end to end: a customer books, the owner confirms in the admin page, and the
+  confirmation email arrives (tested with a real booking).
+- Supabase: `supabase-setup.sql` applied, sign-ups OFF, owner account added to `salon_staff`,
+  `send-confirmation` deployed with "Verify JWT" ON, `RESEND_API_KEY` stored in Supabase Secrets.
+- `npm run check:live`: 20 passed, 0 failed, 0 warnings.
+- Not done yet: a verified domain in Resend (so far only the Resend account owner's email can receive
+  messages), and replacing the first Resend key (full access) with a "Sending access" key.
 
 ## Confirmation email (step 5)
 When the owner presses Confirm, the admin page asks the Edge Function `send-confirmation`
@@ -25,8 +38,17 @@ When the owner presses Confirm, the admin page asks the Edge Function `send-conf
 4. Resend's test sender (`onboarding@resend.dev`) can only email the address of your own Resend account.
    To email any customer, verify a domain in Resend and set `FROM_EMAIL` to an address on it.
 
+## Owner setup (one time)
+1. Supabase > Authentication > Users > create the owner user (turn "Allow new users to sign up" OFF afterwards).
+2. Supabase SQL Editor, replace the email with the owner's:
+   `insert into public.salon_staff (user_id) select u.id from auth.users u where u.email = 'owner@example.com';`
+3. If login says the email is not confirmed:
+   `update auth.users set email_confirmed_at = now() where email = 'owner@example.com';`
+4. Open the admin page and sign in.
+
 ## Tests
 `npm install` once, then `npm test` (database rules, time slots, and the email function with a fake Resend).
+`npm run check:live` tests the real Supabase project from an attacker's point of view (public key only).
 
 ## Rules
 - The salon uses its OWN Supabase project. `config.js` holds only the public URL and publishable key.
