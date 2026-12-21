@@ -4,6 +4,18 @@
 let token = sessionStorage.getItem("staff-token");
 let listRequest = 0;
 
+const STATUS_TEXT = {
+  pending: "Waiting for confirmation",
+  confirmed: "Confirmed",
+  cancelled: "Cancelled",
+  completed: "Done",
+  no_show: "Missed",
+};
+
+// Everything we show about a booking, including the names from the other two tables
+const FIELDS =
+  "id,booking_code,customer_name,contact_number,email,booking_date,start_time,end_time,status,services(name,price),stylists(name)";
+
 function say(text) {
   $("message").textContent = text;
 }
@@ -17,101 +29,109 @@ function signOut(text) {
   token = null;
   sessionStorage.removeItem("staff-token");
   $("bookings").replaceChildren();
-  $("waitlist").replaceChildren();
+  $("pending").replaceChildren();
   show();
   say(text);
+}
+
+function sessionEnded(error) {
+  if (error.status === 401) {
+    signOut("Please sign in again.");
+    return true;
+  }
+  return false;
 }
 
 async function loadBookings() {
   const request = ++listRequest;
   try {
-    const rows = await api(
-      "/rest/v1/bookings?select=id,start_time,end_time,customer_name,contact_number,group_size,status,booking_source,booking_code,courts(court_name)" +
-        "&booking_date=eq." + encodeURIComponent($("date").value) + "&order=start_time,court_id",
+    const day = await api(
+      "/rest/v1/bookings?select=" + FIELDS + "&booking_date=eq." + encodeURIComponent($("date").value) + "&order=start_time,stylist_id",
       { token },
     );
-    const waiting = await api(
-      "/rest/v1/waitlist?select=id,start_time,duration_hours,customer_name,contact_number,group_size,courts(court_name)" +
-        "&status=eq.waiting&booking_date=eq." + encodeURIComponent($("date").value) + "&order=start_time,created_at",
+    const pending = await api(
+      "/rest/v1/bookings?select=" + FIELDS + "&status=eq.pending&booking_date=gte." + manilaNow().date + "&order=booking_date,start_time",
       { token },
     );
-    if (request !== listRequest) return;
-    $("waitlist").replaceChildren(...waiting.map(waitingItem));
-    $("bookings").replaceChildren(...rows.map(bookingItem));
-    say(rows.length ? "" : "No bookings you can see for this day.");
+    if (request !== listRequest) return; // an older, slower answer: ignore it
+    $("pending").replaceChildren(...pending.map((b) => bookingItem(b, true)));
+    $("pending-empty").hidden = pending.length > 0;
+    $("bookings").replaceChildren(...day.map((b) => bookingItem(b, false)));
+    $("day-empty").hidden = day.length > 0;
+    say("");
   } catch (error) {
-    if (error.status === 401) signOut("Please sign in again.");
-    else say(error instanceof TypeError ? "No internet." : "Could not load the bookings.");
+    if (!sessionEnded(error)) say(error instanceof TypeError ? "No internet." : "Could not load the bookings.");
   }
+}
+
+function prettyDate(date) {
+  return new Date(date + "T00:00").toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" });
 }
 
 function timeOf(b) {
-  return rangeLabel(toHours(b.start_time), toHours(b.end_time));
+  return rangeMin(toMinutes(b.start_time), toMinutes(b.end_time));
 }
 
-function bookingItem(b) {
+function button(text, className, onClick) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "button " + className;
+  el.textContent = text;
+  el.addEventListener("click", onClick);
+  return el;
+}
+
+function bookingItem(b, withDate) {
   const item = document.createElement("li");
+
   const title = document.createElement("p");
-  title.textContent = timeOf(b) + " · " + b.courts.court_name + " · " + b.status.toUpperCase();
+  title.textContent = (withDate ? prettyDate(b.booking_date) + " · " : "") + timeOf(b) + " · " + b.services.name + " with " + b.stylists.name + " ";
+  const badge = document.createElement("span");
+  badge.className = "badge badge-" + b.status;
+  badge.textContent = STATUS_TEXT[b.status] || b.status;
+  title.append(badge);
+
   const who = document.createElement("p");
-  who.textContent =
-    b.customer_name + " · " + b.contact_number + " · " + b.group_size + " player(s) · " + b.booking_source + " · " + b.booking_code;
+  who.textContent = b.customer_name + " · " + b.contact_number + (b.email ? " · " + b.email : "") + " · ₱" + Number(b.services.price) + " · " + b.booking_code;
   item.append(title, who);
 
-  if (b.status === "confirmed") {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "button button-danger";
-    button.textContent = "Cancel booking";
-    button.addEventListener("click", () => cancelBooking(b));
-    item.append(button);
-  }
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  if (b.status === "pending") actions.append(button("Confirm", "button-primary", () => confirmBooking(b)));
+  if (b.status === "pending" || b.status === "confirmed") actions.append(button("Cancel booking", "button-danger", () => cancelBooking(b)));
+  if (actions.children.length) item.append(actions);
   return item;
 }
 
-function waitingItem(w) {
-  const item = document.createElement("li");
-  const text = document.createElement("p");
-  const start = toHours(w.start_time);
-  text.textContent =
-    rangeLabel(start, start + Number(w.duration_hours)) + " · " + w.courts.court_name + " · " +
-    w.customer_name + " · " + w.contact_number + " · " + w.group_size + " player(s)";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "button";
-  button.textContent = "Mark as called";
-  button.addEventListener("click", async () => {
-    try {
-      await api("/rest/v1/waitlist?id=eq." + w.id, { method: "PATCH", token, headers: { Prefer: "return=minimal" }, body: { status: "called" } });
-      await loadBookings();
-    } catch (error) {
-      if (error.status === 401) signOut("Please sign in again.");
-      else say("Could not update. Please try again.");
-    }
-  });
-  item.append(text, button);
-  return item;
-}
-
-async function cancelBooking(b) {
-  if (!window.confirm("Cancel the booking of " + b.customer_name + " at " + timeOf(b) + "?")) return;
+// Change one booking, but ONLY if it is still in the status we saw. If the customer cancelled a moment
+// ago, nothing changes and we say so (instead of confirming a booking that no longer exists).
+async function changeBooking(b, onlyIf, changes, failText) {
   try {
-    await api("/rest/v1/bookings?id=eq." + b.id, {
+    const rows = await api("/rest/v1/bookings?id=eq." + b.id + "&status=" + onlyIf, {
       method: "PATCH",
       token,
-      headers: { Prefer: "return=minimal" },
-      body: {
-        status: "cancelled",
-        cancelled_at: new Date().toISOString(),
-        cancellation_source: "staff",
-        updated_at: new Date().toISOString(),
-      },
+      headers: { Prefer: "return=representation" },
+      body: { ...changes, updated_at: new Date().toISOString() },
     });
-    await loadBookings();
+    await loadBookings(); // refresh first: it clears the message line when it works
+    if (!rows.length) say("This booking was already changed (maybe the customer cancelled). The list is updated.");
   } catch (error) {
-    if (error.status === 401) signOut("Please sign in again.");
-    else say("Could not cancel. Please try again.");
+    if (!sessionEnded(error)) say(failText);
   }
+}
+
+function confirmBooking(b) {
+  return changeBooking(b, "eq.pending", { status: "confirmed", confirmed_at: new Date().toISOString() }, "Could not confirm. Please try again.");
+}
+
+function cancelBooking(b) {
+  if (!window.confirm("Cancel the booking of " + b.customer_name + " at " + timeOf(b) + "?")) return;
+  return changeBooking(
+    b,
+    "in.(pending,confirmed)",
+    { status: "cancelled", cancelled_at: new Date().toISOString(), cancellation_source: "staff" },
+    "Could not cancel. Please try again.",
+  );
 }
 
 $("login-form").addEventListener("submit", async (event) => {
@@ -122,9 +142,15 @@ $("login-form").addEventListener("submit", async (event) => {
       method: "POST",
       body: { email: $("email").value.trim(), password: $("password").value },
     });
+    // Is this person on the salon's staff list? (A customer account would see nothing at all.)
+    const staff = await api("/rest/v1/salon_staff?select=user_id", { token: data.access_token });
+    $("password").value = "";
+    if (!staff.length) {
+      say("This account is not on the salon staff list. Ask the owner to add it.");
+      return;
+    }
     token = data.access_token;
     sessionStorage.setItem("staff-token", token);
-    $("password").value = "";
     say("");
     show();
     loadBookings();
@@ -133,7 +159,7 @@ $("login-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("date").value = dateString(new Date());
+$("date").value = manilaNow().date;
 $("date").addEventListener("change", loadBookings);
 $("refresh").addEventListener("click", loadBookings);
 $("sign-out").addEventListener("click", () => signOut(""));

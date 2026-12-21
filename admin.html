@@ -4,16 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <title>Staff: Reservations</title>
+    <title>Salon admin: bookings</title>
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://wdslsicidytspqwijibb.supabase.co; base-uri 'none'; form-action 'none'" />
-    <link rel="stylesheet" href="style.css?v=2" />
+    <link rel="stylesheet" href="style.css?v=4" />
   </head>
   <body>
     <main class="app">
-      <h1>Reservations</h1>
+      <h1>Salon bookings</h1>
 
       <section id="login-section" aria-labelledby="login-title">
-        <h2 id="login-title">Staff sign in</h2>
+        <h2 id="login-title">Owner sign in</h2>
         <form id="login-form" novalidate>
           <div class="field">
             <label for="email">Email</label>
@@ -27,22 +27,33 @@
         </form>
       </section>
 
-      <section id="list-section" aria-labelledby="list-title" hidden>
-        <h2 id="list-title">Bookings for the day</h2>
-        <div class="field">
-          <label for="date">Date</label>
-          <input id="date" type="date" />
-        </div>
-        <p><button type="button" id="refresh" class="button">Refresh</button> <button type="button" id="sign-out" class="button">Sign out</button></p>
-        <ul id="bookings" class="list"></ul>
-        <h2>Wait list</h2>
-        <ul id="waitlist" class="list"></ul>
-      </section>
+      <div id="list-section" hidden>
+        <p class="actions">
+          <button type="button" id="refresh" class="button">Refresh</button>
+          <button type="button" id="sign-out" class="button">Sign out</button>
+        </p>
+
+        <section aria-labelledby="pending-title">
+          <h2 id="pending-title">Waiting for your confirmation</h2>
+          <p id="pending-empty" class="muted" hidden>Nothing is waiting. 🎉</p>
+          <ul id="pending" class="list"></ul>
+        </section>
+
+        <section aria-labelledby="day-title">
+          <h2 id="day-title">Bookings for the day</h2>
+          <div class="field">
+            <label for="date">Date</label>
+            <input id="date" type="date" />
+          </div>
+          <p id="day-empty" class="muted" hidden>No bookings on this day.</p>
+          <ul id="bookings" class="list"></ul>
+        </section>
+      </div>
 
       <p id="message" class="result" role="status"></p>
     </main>
-    <script src="config.js?v=2"></script>
-    <script src="common.js?v=1"></script>
-    <script src="admin.js?v=1"></script>
+    <script src="config.js?v=3"></script>
+    <script src="common.js?v=2"></script>
+    <script src="admin.js?v=2"></script>
   </body>
 </html>

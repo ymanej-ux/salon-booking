@@ -112,5 +112,24 @@ check("customer cancels with code + phone", (await db.query(`select public.cance
 check("cancelling twice returns false", (await db.query(`select public.cancel_booking($1,'09211234567') r`, [c2])).rows[0].r === false);
 check("the cancelled slot can be booked again", !(await errorOf(`select public.create_booking(1,2,$1::date,720,'Lito Ramos','09221234567',null)`, [day])));
 
+// --- Admin page: change a booking ONLY if it is still in the status the owner saw ---
+await asRole("anon");
+const c3 = (await book(2, 3, 780, "Mia Tan", "09231234567")).rows[0].code; // 1:00 PM, Carla
+await db.query(`select public.cancel_booking($1,'09231234567')`, [c3]); // the customer cancels first
+await asRole("authenticated", owner);
+check("owner cannot CONFIRM a booking the customer already cancelled",
+  (await db.query(`update public.bookings set status='confirmed' where booking_code=$1 and status='pending' returning id`, [c3])).rows.length === 0);
+await asRole("anon");
+const c4 = (await book(2, 3, 840, "Nina Go", "09241234567")).rows[0].code; // 2:00 PM, Carla
+await asRole("authenticated", owner);
+check("owner confirms a pending booking",
+  (await db.query(`update public.bookings set status='confirmed', confirmed_at=now() where booking_code=$1 and status='pending' returning id`, [c4])).rows.length === 1);
+check("confirming it a second time changes nothing",
+  (await db.query(`update public.bookings set status='confirmed' where booking_code=$1 and status='pending' returning id`, [c4])).rows.length === 0);
+check("owner can cancel a confirmed booking",
+  (await db.query(`update public.bookings set status='cancelled', cancellation_source='staff' where booking_code=$1 and status in ('pending','confirmed') returning id`, [c4])).rows.length === 1);
+check("the owner's list can join service and stylist names",
+  (await db.query(`select b.booking_code, s.name service, t.name stylist from public.bookings b join public.services s on s.id=b.service_id join public.stylists t on t.id=b.stylist_id where b.booking_code=$1`, [c4])).rows[0]?.stylist === "Carla");
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
