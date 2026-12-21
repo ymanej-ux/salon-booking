@@ -44,12 +44,16 @@ create table if not exists public.bookings (
                       check (status in ('pending', 'confirmed', 'cancelled', 'completed', 'no_show')),
   notes               text check (char_length(notes) <= 500),
   confirmed_at        timestamptz,
+  confirmation_sent_at timestamptz,                   -- set when the confirmation email was sent
   cancelled_at        timestamptz,
   cancellation_source text check (cancellation_source in ('customer', 'staff')),
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now(),
   check (end_time > start_time)
 );
+
+-- Step 5 (email): for a project that was created before this column existed
+alter table public.bookings add column if not exists confirmation_sent_at timestamptz;
 
 -- NO DOUBLE BOOKING: the database itself refuses two active bookings that OVERLAP for the same stylist.
 -- 1:00-2:00 and 1:30-2:30 overlap. 1:00-2:00 and 2:00-3:00 do not.

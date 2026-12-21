@@ -14,7 +14,16 @@ const STATUS_TEXT = {
 
 // Everything we show about a booking, including the names from the other two tables
 const FIELDS =
-  "id,booking_code,customer_name,contact_number,email,booking_date,start_time,end_time,status,services(name,price),stylists(name)";
+  "id,booking_code,customer_name,contact_number,email,booking_date,start_time,end_time,status,confirmation_sent_at,services(name,price),stylists(name)";
+
+// What the email function can answer (error codes) -> words for the owner
+const EMAIL_ERRORS = {
+  NOT_CONFIGURED: "The email is not set up yet (the Resend key is missing in Supabase).",
+  EMAIL_FAILED: "The email service refused to send it. Check the Resend settings, then try again.",
+  NO_EMAIL: "This customer gave no email address.",
+  NOT_FOUND: "The email service could not find this booking.",
+  "Requested function was not found": "The email function is not installed in Supabase yet.",
+};
 
 function say(text) {
   $("message").textContent = text;
@@ -98,6 +107,15 @@ function bookingItem(b, withDate) {
   const actions = document.createElement("div");
   actions.className = "actions";
   if (b.status === "pending") actions.append(button("Confirm", "button-primary", () => confirmBooking(b)));
+  if (b.status === "confirmed" && b.email && !b.confirmation_sent_at) {
+    actions.append(button("Send confirmation email", "", () => emailCustomer(b, false)));
+  }
+  if (b.status === "confirmed" && b.confirmation_sent_at) {
+    const sent = document.createElement("span");
+    sent.className = "muted";
+    sent.textContent = "Email sent";
+    actions.append(sent);
+  }
   if (b.status === "pending" || b.status === "confirmed") actions.append(button("Cancel booking", "button-danger", () => cancelBooking(b)));
   if (actions.children.length) item.append(actions);
   return item;
@@ -115,13 +133,39 @@ async function changeBooking(b, onlyIf, changes, failText) {
     });
     await loadBookings(); // refresh first: it clears the message line when it works
     if (!rows.length) say("This booking was already changed (maybe the customer cancelled). The list is updated.");
+    return rows.length > 0;
   } catch (error) {
     if (!sessionEnded(error)) say(failText);
+    return false;
   }
 }
 
-function confirmBooking(b) {
-  return changeBooking(b, "eq.pending", { status: "confirmed", confirmed_at: new Date().toISOString() }, "Could not confirm. Please try again.");
+async function confirmBooking(b) {
+  const changed = await changeBooking(b, "eq.pending", { status: "confirmed", confirmed_at: new Date().toISOString() }, "Could not confirm. Please try again.");
+  if (changed) await emailCustomer(b, false);
+}
+
+// Ask the Edge Function to email the customer. The booking is already confirmed at this point,
+// so if the email fails the owner can press "Send confirmation email" later.
+async function emailCustomer(b, resend) {
+  if (!b.email) {
+    say("Confirmed. This customer gave no email address, so no message was sent.");
+    return;
+  }
+  say("Sending the confirmation email…");
+  let text;
+  try {
+    const result = await api("/functions/v1/send-confirmation", { method: "POST", token, body: { booking_id: b.id, resend } });
+    text = result.already ? "The confirmation email was already sent." : "Confirmed. Email sent to " + b.email + ".";
+  } catch (error) {
+    if (sessionEnded(error)) return;
+    text =
+      error instanceof TypeError
+        ? "Confirmed, but there is no internet for the email. Press “Send confirmation email” later."
+        : "Confirmed, but the email was not sent. " + (EMAIL_ERRORS[error.message] || "Press “Send confirmation email” to try again.");
+  }
+  await loadBookings();
+  say(text);
 }
 
 function cancelBooking(b) {

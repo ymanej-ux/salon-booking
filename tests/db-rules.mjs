@@ -131,5 +131,12 @@ check("owner can cancel a confirmed booking",
 check("the owner's list can join service and stylist names",
   (await db.query(`select b.booking_code, s.name service, t.name stylist from public.bookings b join public.services s on s.id=b.service_id join public.stylists t on t.id=b.stylist_id where b.booking_code=$1`, [c4])).rows[0]?.stylist === "Carla");
 
+// --- Step 5: remembering that the confirmation email was sent ---
+await asRole("anon");
+check("customer cannot set confirmation_sent_at", (await db.query(`update public.bookings set confirmation_sent_at = now() returning id`)).rows.length === 0);
+await asRole("authenticated", owner);
+check("owner can set confirmation_sent_at",
+  (await db.query(`update public.bookings set confirmation_sent_at = now() where booking_code=$1 returning confirmation_sent_at`, [c4])).rows[0]?.confirmation_sent_at != null);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
