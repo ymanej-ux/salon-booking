@@ -2,6 +2,9 @@
   "name": "salon-booking",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node tests/db-rules.mjs && node tests/slots.mjs && node tests/email-function.mjs" },
+  "scripts": {
+    "test": "node tests/db-rules.mjs && node tests/slots.mjs && node tests/email-function.mjs && node tests/code-safety.mjs",
+    "check:live": "node tests/live-check.mjs"
+  },
   "devDependencies": { "@electric-sql/pglite": "^0.6.3" }
 }

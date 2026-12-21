@@ -133,9 +133,12 @@ declare
   v_end     integer;
   v_code    text := 'SB-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
 begin
-  if v_name is null or char_length(v_name) not between 2 and 150 then raise exception 'BAD_NAME'; end if;
+  -- no new lines or other control characters in a name (it ends up in an email)
+  if v_name is null or char_length(v_name) not between 2 and 150 or v_name ~ '[[:cntrl:]]' then raise exception 'BAD_NAME'; end if;
   if v_phone !~ '^09[0-9]{9}$' then raise exception 'BAD_PHONE'; end if;
-  if v_email is not null and (char_length(v_email) > 150 or v_email !~ '^[^@ ]+@[^@ ]+$') then raise exception 'BAD_EMAIL'; end if;
+  -- ONE plain address: letters, numbers and . _ % + - then @ then a domain with a dot. No spaces, commas or new lines.
+  if v_email is not null and (char_length(v_email) > 150
+      or v_email !~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$') then raise exception 'BAD_EMAIL'; end if;
 
   select s.minutes into v_minutes from public.services s where s.id = p_service and s.status = 'active';
   if v_minutes is null then raise exception 'BAD_SERVICE'; end if;

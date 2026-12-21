@@ -131,6 +131,39 @@ check("owner can cancel a confirmed booking",
 check("the owner's list can join service and stylist names",
   (await db.query(`select b.booking_code, s.name service, t.name stylist from public.bookings b join public.services s on s.id=b.service_id join public.stylists t on t.id=b.stylist_id where b.booking_code=$1`, [c4])).rows[0]?.stylist === "Carla");
 
+// --- Step 6: security ---
+await asRole("anon");
+const tryEmail = (email, phone) => errorOf(`select public.create_booking(1,3,$1::date,1020,'Zed Tan',$2,$3)`, [day, phone, email]);
+check("email 'a@b' (no domain dot) refused", (await tryEmail("a@b", "09301111111"))?.includes("BAD_EMAIL"));
+check("two emails in one field refused", (await tryEmail("a@b.com,c@d.com", "09301111112"))?.includes("BAD_EMAIL"));
+check("email with a new line (header injection) refused", (await tryEmail("a@b.com\nBcc: x@y.com", "09301111113"))?.includes("BAD_EMAIL"));
+check("email with a space refused", (await tryEmail("a b@c.com", "09301111114"))?.includes("BAD_EMAIL"));
+check("email with angle brackets refused", (await tryEmail("<a@b.com>", "09301111115"))?.includes("BAD_EMAIL"));
+check("a normal email with + and . is accepted", !(await tryEmail("maria.santos+salon@mail.example.com", "09301111116")));
+check("a name with a new line refused",
+  (await errorOf(`select public.create_booking(1,2,$1::date,1020,E'Zed\\nTan','09301111117',null)`, [day]))?.includes("BAD_NAME"));
+check("a name with HTML is stored as plain text (escaped later in the email)",
+  !(await errorOf(`select public.create_booking(1,2,$1::date,1020,'<b>Zed</b>','09301111118',null)`, [day])));
+
+// Nobody can promote themselves, or edit the menu, through the public door
+check("anon cannot add themselves to salon_staff", !!(await errorOf(`insert into public.salon_staff (user_id) values (gen_random_uuid())`)));
+check("anon cannot add a service", !!(await errorOf(`insert into public.services (name, minutes) values ('Free haircut', 15)`)));
+check("anon cannot add a stylist", !!(await errorOf(`insert into public.stylists (name) values ('Fake')`)));
+check("anon cannot change a service price", (await db.query(`update public.services set price = 0 returning id`)).rows.length === 0);
+check("anon cannot delete services", (await db.query(`delete from public.services returning id`)).rows.length === 0);
+check("anon cannot insert a booking directly", !!(await errorOf(`insert into public.bookings (booking_code, customer_name, contact_number, service_id, stylist_id, booking_date, start_time, end_time) values ('SB-HACK0001','Hacker','09999999999',1,1,'2030-01-01','10:00','10:30')`)));
+check("anon is not staff", (await db.query(`select public.is_staff() s`)).rows[0].s === false);
+await asRole("authenticated", stranger);
+check("a signed-in non-staff user cannot add themselves to salon_staff", !!(await errorOf(`insert into public.salon_staff (user_id) values ($1)`, [stranger])));
+check("a signed-in non-staff user cannot add staff for someone else", !!(await errorOf(`insert into public.salon_staff (user_id) values ($1)`, [owner])));
+check("a signed-in non-staff user cannot change services", (await db.query(`update public.services set price = 0 returning id`)).rows.length === 0);
+check("a signed-in non-staff user is not staff", (await db.query(`select public.is_staff() s`)).rows[0].s === false);
+check("a non-staff user sees nobody in salon_staff", (await db.query(`select count(*)::int c from public.salon_staff`)).rows[0].c === 0);
+await asRole("authenticated", owner);
+check("the owner is staff", (await db.query(`select public.is_staff() s`)).rows[0].s === true);
+check("even the owner cannot delete bookings through the app (history is kept)", (await db.query(`delete from public.bookings returning id`)).rows.length === 0);
+check("even the owner cannot add staff through the app (only in the dashboard)", !!(await errorOf(`insert into public.salon_staff (user_id) values ($1)`, [stranger])));
+
 // --- Step 5: remembering that the confirmation email was sent ---
 await asRole("anon");
 check("customer cannot set confirmation_sent_at", (await db.query(`update public.bookings set confirmation_sent_at = now() returning id`)).rows.length === 0);
