@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Book a Pickleball Court</title>
-    <meta name="description" content="Book a pickleball court online. Cancel anytime, or join the wait list." />
+    <title>Book a Salon Appointment</title>
+    <meta name="description" content="Book a hair salon appointment online: choose a service, a stylist, a date and a free time." />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src https://wdslsicidytspqwijibb.supabase.co; base-uri 'none'; form-action 'none'" />
     <link rel="manifest" href="manifest.webmanifest" />
     <meta name="theme-color" content="#0f766e" />
     <link rel="icon" href="icons/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-    <link rel="stylesheet" href="style.css?v=2" />
+    <link rel="stylesheet" href="style.css?v=3" />
   </head>
   <body>
     <a class="skip-link" href="#book-title">Skip to booking</a>
@@ -18,8 +18,8 @@
     <header class="hero">
       <div class="hero-inner">
         <img src="icons/favicon.svg" alt="" width="56" height="56" />
-        <h1>Book your court</h1>
-        <p>Pick a time in less than a minute. Pay at the hub.</p>
+        <h1>Book your appointment</h1>
+        <p>Choose a service, a stylist and a time. Pay at the salon.</p>
         <button type="button" id="install" class="button button-light" hidden>Install the app</button>
       </div>
     </header>
@@ -29,34 +29,25 @@
 
       <form id="book-form" novalidate>
         <section class="card" aria-labelledby="book-title">
-          <h2 id="book-title"><span class="step">1</span> Court and date</h2>
+          <h2 id="book-title"><span class="step">1</span> Service, stylist and date</h2>
           <div class="field">
-            <label for="hub">Hub</label>
-            <select id="hub"></select>
+            <label for="service">Service</label>
+            <select id="service"></select>
           </div>
           <div class="field">
-            <label for="court">Court</label>
-            <select id="court"></select>
+            <label for="stylist">Stylist</label>
+            <select id="stylist"></select>
           </div>
-          <div class="pair">
-            <div class="field">
-              <label for="date">Date</label>
-              <input id="date" type="date" />
-            </div>
-            <div class="field">
-              <label for="hours">How long?</label>
-              <select id="hours">
-                <option value="1">1 hour</option>
-                <option value="2">2 hours</option>
-              </select>
-            </div>
+          <div class="field">
+            <label for="date">Date</label>
+            <input id="date" type="date" />
           </div>
         </section>
 
         <section class="card" aria-labelledby="time-title">
           <h2 id="time-title"><span class="step">2</span> Start time</h2>
           <div id="slots" class="slots" role="radiogroup" aria-labelledby="time-title"></div>
-          <p id="full-note" class="notice" role="status" hidden>No vacant court at that time. You can join the wait list, or try another court.</p>
+          <p id="full-note" class="notice" role="status" hidden>No free time on that day. Please try another date or another stylist.</p>
         </section>
 
         <section class="card" aria-labelledby="you-title">
@@ -70,40 +61,38 @@
             <input id="phone" type="tel" autocomplete="tel" placeholder="09XXXXXXXXX" />
           </div>
           <div class="field">
-            <label for="email">Email <span class="muted">(optional)</span></label>
+            <label for="email">Email <span class="muted">(for your confirmation, optional)</span></label>
             <input id="email" type="email" autocomplete="email" maxlength="150" />
-          </div>
-          <div class="field">
-            <label for="group">Number of players</label>
-            <input id="group" type="number" min="1" max="20" value="4" inputmode="numeric" />
           </div>
           <p id="summary" class="summary" aria-live="polite">Choose a start time.</p>
           <p id="book-error" class="error" role="alert"></p>
           <button type="submit" id="book-button" class="button button-primary wide">Book</button>
           <p id="book-result" class="result" role="status"></p>
-          <p class="muted small">We use your details only for your booking.</p>
+          <p class="muted small">We use your details only for your booking. The salon confirms every booking.</p>
         </section>
       </form>
 
       <details class="card">
-        <summary>Cancel a booking</summary>
-        <form id="cancel-form" novalidate>
+        <summary>Check or cancel my booking</summary>
+        <form id="lookup-form" novalidate>
           <div class="field">
             <label for="code">Booking code</label>
-            <input id="code" type="text" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="WEB-XXXXXXXX" />
+            <input id="code" type="text" autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="SB-XXXXXXXX" />
           </div>
           <div class="field">
-            <label for="cancel-phone">Mobile number you used</label>
-            <input id="cancel-phone" type="tel" autocomplete="tel" />
+            <label for="lookup-phone">Mobile number you used</label>
+            <input id="lookup-phone" type="tel" autocomplete="tel" />
           </div>
-          <button type="submit" class="button button-danger wide">Cancel my booking</button>
+          <button type="submit" class="button button-primary wide">Check my booking</button>
+          <button type="button" id="cancel-button" class="button button-danger wide">Cancel my booking</button>
         </form>
-        <p id="cancel-result" class="result" role="status"></p>
+        <p id="lookup-result" class="result" role="status"></p>
       </details>
     </main>
-    <script src="config.js?v=2"></script>
-    <script src="common.js?v=1"></script>
-    <script src="booking.js?v=2"></script>
+    <script src="config.js?v=3"></script>
+    <script src="common.js?v=2"></script>
+    <script src="slots.js?v=1"></script>
+    <script src="booking.js?v=3"></script>
     <script src="pwa.js?v=1"></script>
   </body>
 </html>

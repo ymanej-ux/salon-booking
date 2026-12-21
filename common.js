@@ -48,3 +48,30 @@ function toHours(time) {
   const [h, m] = time.split(":").map(Number);
   return h + m / 60;
 }
+
+// "13:30:00" (from the database) -> 810 minutes since midnight
+function toMinutes(time) {
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
+}
+
+// 810 -> "1:30 PM" and 810, 855 -> "1:30 PM – 2:15 PM"
+function clockMin(minutes) {
+  return clock(minutes / 60);
+}
+function rangeMin(start, end) {
+  return clockMin(start) + " – " + clockMin(end);
+}
+
+// The salon works on Philippine time, whatever the clock of the customer's phone says.
+// Returns today's date ("2026-12-22"), the minutes since midnight, and the last day we accept (14 days ahead).
+function manilaNow() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(new Date());
+  const get = (type) => parts.find((p) => p.type === type).value;
+  const date = get("year") + "-" + get("month") + "-" + get("day");
+  const last = new Date(Date.UTC(Number(get("year")), Number(get("month")) - 1, Number(get("day")) + 14));
+  return { date, minutes: (Number(get("hour")) % 24) * 60 + Number(get("minute")), lastDate: last.toISOString().slice(0, 10) };
+}

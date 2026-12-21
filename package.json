@@ -2,6 +2,6 @@
   "name": "salon-booking-baguio",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node tests/db-rules.mjs" },
+  "scripts": { "test": "node tests/db-rules.mjs && node tests/slots.mjs" },
   "devDependencies": { "@electric-sql/pglite": "^0.6.3" }
 }

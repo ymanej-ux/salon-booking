@@ -148,6 +148,7 @@ input:not([type="radio"]), select {
 .button-danger { color: var(--error); border-color: var(--error); }
 .button:disabled { opacity: 0.6; cursor: wait; }
 .wide { width: 100%; font-size: 1.2rem; }
+.wide + .wide { margin-top: var(--space-2); } /* two big buttons in a row: keep a gap between them */
 @media (hover: hover) {
   .button-primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
   .slots label:hover input:enabled:not(:checked) + span { border-color: var(--accent); }
