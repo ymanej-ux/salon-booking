@@ -1,0 +1,116 @@
+import { PGlite } from "@electric-sql/pglite";
+import { btree_gist } from "@electric-sql/pglite/contrib/btree_gist";
+import { readFileSync } from "node:fs";
+
+// Run:  npm test   (checks the database rules in supabase-setup.sql on a small local Postgres)
+const sqlFile = process.argv[2] ?? new URL("../supabase-setup.sql", import.meta.url);
+const db = new PGlite({ extensions: { btree_gist } });
+
+// --- Pretend to be Supabase: roles, the auth schema and auth.uid() ---
+await db.exec(`
+  create schema extensions;
+  create schema auth;
+  create role anon nologin; create role authenticated nologin;
+  create table auth.users (id uuid primary key default gen_random_uuid(), email text);
+  create function auth.uid() returns uuid language sql stable
+    as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  grant usage on schema auth to anon, authenticated;
+  grant execute on function auth.uid() to anon, authenticated;
+  grant usage on schema public to anon, authenticated;
+  grant usage on schema extensions to anon, authenticated;
+  alter default privileges in schema public grant all on tables to anon, authenticated;
+`);
+
+const setup = readFileSync(sqlFile, "utf8");
+await db.exec(setup);
+await db.exec(setup); // run it twice: must not fail
+
+let pass = 0, fail = 0;
+function check(name, ok, extra = "") {
+  console.log((ok ? "✅ " : "❌ ") + name + (ok ? "" : "  " + extra));
+  ok ? pass++ : fail++;
+}
+async function asRole(role, uid = "") {
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${uid}', false); ${role ? "set role " + role : ""}`);
+}
+async function errorOf(sql, params = []) {
+  try { await db.query(sql, params); return null; } catch (e) { return String(e.message); }
+}
+
+const day = (await db.query(`select ((now() at time zone 'Asia/Manila')::date + 1)::text d`)).rows[0].d;
+const book = (svc, sty, start, name = "Maria Santos", phone = "09171234567", date = day) =>
+  db.query(`select public.create_booking($1,$2,$3::date,$4,$5,$6,$7) code`, [svc, sty, date, start, name, phone, "m@example.com"]);
+
+// --- Sample data ---
+await asRole("");
+check("sample data: 4 services, 3 stylists",
+  (await db.query(`select (select count(*) from services)::int s, (select count(*) from stylists)::int t`)).rows[0].s === 4 &&
+  (await db.query(`select count(*)::int c from stylists`)).rows[0].c === 3);
+
+// --- Customer (anon) books ---
+await asRole("anon");
+const first = await book(1, 1, 600); // Haircut 45 min, Ana, 10:00-10:45
+const code1 = first.rows[0].code;
+check("customer can book a free slot", /^SB-[0-9A-F]{8}$/.test(code1), code1);
+
+check("SAME slot again is refused (SLOT_TAKEN)", (await errorOf(`select public.create_booking(1,1,$1::date,600,'Juan Cruz','09181234567',null)`, [day]))?.includes("SLOT_TAKEN"));
+check("OVERLAPPING slot 10:30 is refused (SLOT_TAKEN)", (await errorOf(`select public.create_booking(1,1,$1::date,630,'Juan Cruz','09181234567',null)`, [day]))?.includes("SLOT_TAKEN"));
+check("a long service that runs INTO it is refused (9:30 Hair color 2h)", (await errorOf(`select public.create_booking(3,1,$1::date,570,'Juan Cruz','09181234567',null)`, [day]))?.includes("SLOT_TAKEN"));
+check("back-to-back slot 10:45 is not allowed (not a 30-min step)", (await errorOf(`select public.create_booking(1,1,$1::date,645,'Juan Cruz','09181234567',null)`, [day]))?.includes("BAD_TIME"));
+check("right after it, 11:00, is allowed", !(await errorOf(`select public.create_booking(1,1,$1::date,660,'Juan Cruz','09181234567',null)`, [day])));
+check("another stylist, same time, is allowed", !(await errorOf(`select public.create_booking(1,2,$1::date,600,'Pedro Reyes','09191234567',null)`, [day])));
+
+// --- Rules ---
+check("too early (8:30) refused", (await errorOf(`select public.create_booking(1,3,$1::date,510,'Ana Lopez','09201234567',null)`, [day]))?.includes("BAD_TIME"));
+check("too late (ends after 7 PM) refused", (await errorOf(`select public.create_booking(4,3,$1::date,1020,'Ana Lopez','09201234567',null)`, [day]))?.includes("BAD_TIME"));
+check("in the past refused", (await errorOf(`select public.create_booking(1,3,(now() at time zone 'Asia/Manila')::date - 1,600,'Ana Lopez','09201234567',null)`))?.includes("BAD_TIME"));
+check("more than 14 days ahead refused", (await errorOf(`select public.create_booking(1,3,(now() at time zone 'Asia/Manila')::date + 20,600,'Ana Lopez','09201234567',null)`))?.includes("BAD_TIME"));
+check("bad phone refused", (await errorOf(`select public.create_booking(1,3,$1::date,600,'Ana Lopez','12345',null)`, [day]))?.includes("BAD_PHONE"));
+check("bad email refused", (await errorOf(`select public.create_booking(1,3,$1::date,600,'Ana Lopez','09201234567','nope')`, [day]))?.includes("BAD_EMAIL"));
+check("unknown service refused", (await errorOf(`select public.create_booking(99,3,$1::date,600,'Ana Lopez','09201234567',null)`, [day]))?.includes("BAD_SERVICE"));
+check("unknown stylist refused", (await errorOf(`select public.create_booking(1,99,$1::date,600,'Ana Lopez','09201234567',null)`, [day]))?.includes("BAD_STYLIST"));
+
+await book(1, 3, 540, "Ana Lopez", "09201234567"); await book(1, 3, 600, "Ana Lopez", "09201234567"); await book(1, 3, 660, "Ana Lopez", "09201234567");
+check("4th active booking by the same phone refused (TOO_MANY)", (await errorOf(`select public.create_booking(1,3,$1::date,720,'Ana Lopez','09201234567',null)`, [day]))?.includes("TOO_MANY"));
+
+const taken = (await db.query(`select start_time::text s, end_time::text e from public.taken_slots(1, $1::date) order by 1`, [day])).rows;
+check("taken_slots shows times only (no names)", taken.length === 2 && Object.keys(taken[0]).join() === "s,e", JSON.stringify(taken));
+
+// --- Customer lookup and cancel ---
+check("get_booking needs the right phone", (await db.query(`select * from public.get_booking($1,'09999999999')`, [code1])).rows.length === 0);
+const mine = (await db.query(`select * from public.get_booking($1,'0917-123-4567')`, [code1])).rows;
+check("get_booking works with code + phone", mine.length === 1 && mine[0].service_name === "Haircut" && mine[0].stylist_name === "Ana" && mine[0].status === "pending", JSON.stringify(mine));
+check("cancel with wrong phone does nothing", (await db.query(`select public.cancel_booking($1,'09999999999') r`, [code1])).rows[0].r === false);
+
+// --- Privacy: who can read bookings? ---
+check("anon cannot read bookings (0 rows)", (await db.query(`select count(*)::int c from public.bookings`)).rows[0].c === 0);
+check("anon cannot change bookings", (await db.query(`update public.bookings set status='confirmed' returning id`)).rows.length === 0);
+check("anon cannot delete bookings", (await db.query(`delete from public.bookings returning id`)).rows.length === 0);
+await asRole("");
+const stranger = (await db.query(`insert into auth.users (email) values ('stranger@example.com') returning id`)).rows[0].id;
+const owner = (await db.query(`insert into auth.users (email) values ('owner@example.com') returning id`)).rows[0].id;
+await db.query(`insert into public.salon_staff (user_id) values ($1)`, [owner]);
+await asRole("authenticated", stranger);
+check("signed-in NON-staff sees 0 bookings", (await db.query(`select count(*)::int c from public.bookings`)).rows[0].c === 0);
+check("signed-in NON-staff cannot confirm", (await db.query(`update public.bookings set status='confirmed' returning id`)).rows.length === 0);
+
+// --- Owner: see, confirm, cancel ---
+await asRole("authenticated", owner);
+check("owner sees all bookings", (await db.query(`select count(*)::int c from public.bookings`)).rows[0].c === 6);
+const conf = await db.query(`update public.bookings set status='confirmed', confirmed_at=now() where booking_code=$1 returning status`, [code1]);
+check("owner can confirm", conf.rows.length === 1 && conf.rows[0].status === "confirmed");
+await asRole("anon");
+check("a CONFIRMED slot is still protected", (await errorOf(`select public.create_booking(1,1,$1::date,600,'Juan Cruz','09181234567',null)`, [day]))?.includes("SLOT_TAKEN"));
+await asRole("authenticated", owner);
+await db.query(`update public.bookings set status='cancelled', cancelled_at=now(), cancellation_source='staff' where booking_code=$1`, [code1]);
+await asRole("anon");
+check("after the owner cancels, the slot is free again", !(await errorOf(`select public.create_booking(1,1,$1::date,600,'Juan Cruz','09181234567',null)`, [day])));
+
+// --- Customer cancels their own ---
+const c2 = (await book(1, 2, 720, "Rosa Diaz", "09211234567")).rows[0].code;
+check("customer cancels with code + phone", (await db.query(`select public.cancel_booking($1,'09211234567') r`, [c2])).rows[0].r === true);
+check("cancelling twice returns false", (await db.query(`select public.cancel_booking($1,'09211234567') r`, [c2])).rows[0].r === false);
+check("the cancelled slot can be booked again", !(await errorOf(`select public.create_booking(1,2,$1::date,720,'Lito Ramos','09221234567',null)`, [day])));
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
