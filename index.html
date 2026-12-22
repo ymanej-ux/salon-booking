@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#0f766e" />
     <link rel="icon" href="icons/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-    <link rel="stylesheet" href="style.css?v=4" />
+    <link rel="stylesheet" href="style.css?v=5" />
   </head>
   <body>
     <a class="skip-link" href="#book-title">Skip to booking</a>
@@ -20,6 +20,7 @@
         <img src="icons/favicon.svg" alt="" width="56" height="56" />
         <h1>Book your appointment</h1>
         <p>Choose a service, a stylist and a time. Pay at the salon.</p>
+        <p id="deposit-banner" class="result" role="status"></p>
         <button type="button" id="install" class="button button-light" hidden>Install the app</button>
       </div>
     </header>
@@ -68,11 +69,16 @@
           <p id="book-error" class="error" role="alert"></p>
           <button type="submit" id="book-button" class="button button-primary wide">Book</button>
           <p id="book-result" class="result" role="status"></p>
+          <div id="book-pay" hidden>
+            <button type="button" id="book-pay-button" class="button button-primary wide">Pay the deposit online</button>
+            <p class="muted small">Maya or card. You will see the amount before you pay.</p>
+            <p id="book-pay-note" class="error" role="alert"></p>
+          </div>
           <p class="muted small">We use your details only for your booking. The salon confirms every booking.</p>
         </section>
       </form>
 
-      <details class="card">
+      <details class="card" id="lookup-card">
         <summary>Check or cancel my booking</summary>
         <form id="lookup-form" novalidate>
           <div class="field">
@@ -87,12 +93,17 @@
           <button type="button" id="cancel-button" class="button button-danger wide">Cancel my booking</button>
         </form>
         <p id="lookup-result" class="result" role="status"></p>
+        <div id="lookup-pay" hidden>
+            <button type="button" id="lookup-pay-button" class="button button-primary wide">Pay the deposit online</button>
+            <p class="muted small">Maya or card. You will see the amount before you pay.</p>
+            <p id="lookup-pay-note" class="error" role="alert"></p>
+          </div>
       </details>
     </main>
-    <script src="config.js?v=3"></script>
+    <script src="config.js?v=4"></script>
     <script src="common.js?v=2"></script>
     <script src="slots.js?v=1"></script>
-    <script src="booking.js?v=3"></script>
+    <script src="booking.js?v=4"></script>
     <script src="pwa.js?v=1"></script>
   </body>
 </html>

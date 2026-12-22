@@ -14,7 +14,8 @@ const STATUS_TEXT = {
 
 // Everything we show about a booking, including the names from the other two tables
 const FIELDS =
-  "id,booking_code,customer_name,contact_number,email,booking_date,start_time,end_time,status,confirmation_sent_at,services(name,price),stylists(name)";
+  "id,booking_code,customer_name,contact_number,email,booking_date,start_time,end_time,status,confirmation_sent_at,services(name,price),stylists(name)" +
+  (DEPOSIT_ENABLED ? ",payments(status,amount_centavos)" : "");
 
 // What the email function can answer (error codes) -> words for the owner
 const EMAIL_ERRORS = {
@@ -102,6 +103,10 @@ function bookingItem(b, withDate) {
 
   const who = document.createElement("p");
   who.textContent = b.customer_name + " · " + b.contact_number + (b.email ? " · " + b.email : "") + " · ₱" + Number(b.services.price) + " · " + b.booking_code;
+  const paid = (b.payments || []).filter((p) => p.status === "paid").reduce((sum, p) => sum + p.amount_centavos, 0);
+  if (paid) {
+    who.textContent += " · Deposit paid ₱" + paid / 100 + (b.status === "cancelled" ? " (cancelled: check if you must refund)" : "");
+  }
   item.append(title, who);
 
   const actions = document.createElement("div");

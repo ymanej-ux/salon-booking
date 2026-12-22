@@ -29,6 +29,85 @@ function messageFor(error) {
   return MESSAGES[error.message] || "Something went wrong. Please try again.";
 }
 
+// ---- Online deposit ----
+// The page never decides that something is paid: it only asks the database, which the webhook fills in.
+const PAY_MESSAGES = {
+  ALREADY_PAID: "The deposit for this booking is already paid.",
+  PROCESSING: "Your payment is still being confirmed. Please check again in a minute.",
+  NOT_PAYABLE: "This booking cannot be paid online.",
+};
+
+// Show (or hide) a "Pay the deposit" button for one booking
+function offerDeposit(box, code, phone) {
+  $(box + "-note").textContent = "";
+  $(box).hidden = !DEPOSIT_ENABLED || !code;
+  $(box + "-button").onclick = async () => {
+    const button = $(box + "-button");
+    button.disabled = true;
+    $(box + "-note").textContent = "";
+    try {
+      const result = await api("/functions/v1/create-deposit", { method: "POST", body: { code, phone } });
+      // Remembered only in this tab, so we can show the status when Maya sends the customer back
+      sessionStorage.setItem("deposit-booking", JSON.stringify({ code, phone }));
+      window.location.assign(result.url);
+    } catch (error) {
+      $(box + "-note").textContent = PAY_MESSAGES[error.message] || "Could not open the payment page. Please try again. You can also pay at the salon.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
+function paidText(centavos) {
+  return "Deposit paid: ₱" + centavos / 100 + ".";
+}
+
+function depositStatus(code, phone) {
+  return api("/rest/v1/rpc/deposit_status", { method: "POST", body: { p_code: code, p_phone: phone } });
+}
+
+// The customer came back from Maya (?deposit=success or ?deposit=cancelled)
+async function backFromPayment() {
+  const came = new URLSearchParams(window.location.search).get("deposit");
+  if (!DEPOSIT_ENABLED || (came !== "success" && came !== "cancelled")) return;
+  window.history.replaceState(null, "", window.location.pathname);
+  const banner = $("deposit-banner");
+  let saved = null;
+  try {
+    saved = JSON.parse(sessionStorage.getItem("deposit-booking"));
+  } catch {
+    // damaged value: treat as nothing saved
+  }
+  if (!saved) {
+    banner.textContent = "To see your payment, open “Check or cancel my booking” below.";
+    return;
+  }
+  $("lookup-card").open = true;
+  $("code").value = saved.code;
+  $("lookup-phone").value = saved.phone;
+  banner.textContent = came === "success" ? "Checking your payment…" : "The payment was not finished. You can try again below.";
+
+  // The webhook may arrive a few seconds after the customer, so we ask a few times
+  const tries = came === "success" ? 6 : 1;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const centavos = await depositStatus(saved.code, saved.phone);
+      if (centavos > 0) {
+        banner.textContent = paidText(centavos) + " Booking code " + saved.code + ".";
+        return;
+      }
+    } catch {
+      // try again
+    }
+    if (i < tries - 1) await new Promise((done) => setTimeout(done, 3000));
+  }
+  if (came === "success") {
+    banner.textContent = "We have not received the confirmation yet. Do not pay again now. Check your booking below in a few minutes.";
+  } else {
+    offerDeposit("lookup-pay", saved.code, saved.phone);
+  }
+}
+
 function chosenService() {
   return services.find((s) => String(s.id) === $("service").value);
 }
@@ -102,6 +181,7 @@ $("book-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("book-error").textContent = "";
   $("book-result").textContent = "";
+  offerDeposit("book-pay", null);
   const slot = document.querySelector('input[name="slot"]:checked');
   if (!slot) {
     $("book-error").textContent = "Please choose a time.";
@@ -130,6 +210,7 @@ $("book-form").addEventListener("submit", async (event) => {
       rangeMin(start, start + service.minutes) + ". Your booking code is " + code +
       ". Save it: you need it to check or cancel. The salon will confirm your booking" +
       ($("email").value.trim() ? " and email you." : ".");
+    offerDeposit("book-pay", code, $("phone").value);
     await showSlots();
   } catch (error) {
     $("book-error").textContent = messageFor(error);
@@ -142,6 +223,7 @@ $("book-form").addEventListener("submit", async (event) => {
 // Check my booking (needs the booking code AND the phone number)
 $("lookup-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  offerDeposit("lookup-pay", null);
   const code = $("code").value.trim();
   const phone = $("lookup-phone").value.trim();
   if (!code || !phone) {
@@ -158,6 +240,10 @@ $("lookup-form").addEventListener("submit", async (event) => {
     $("lookup-result").textContent =
       b.service_name + " with " + b.stylist_name + ", " + prettyDate(b.booking_date) + ", " +
       rangeMin(toMinutes(b.start_time), toMinutes(b.end_time)) + ". Status: " + (STATUS_TEXT[b.status] || b.status) + ".";
+    if (!DEPOSIT_ENABLED) return;
+    const centavos = await depositStatus(code, phone);
+    if (centavos > 0) $("lookup-result").textContent += " " + paidText(centavos);
+    else if (b.status === "pending" || b.status === "confirmed") offerDeposit("lookup-pay", code, phone);
   } catch (error) {
     $("lookup-result").textContent = messageFor(error);
   }
@@ -171,10 +257,11 @@ $("cancel-button").addEventListener("click", async () => {
     return;
   }
   if (!window.confirm("Cancel this booking?")) return;
+  offerDeposit("lookup-pay", null);
   try {
     const done = await api("/rest/v1/rpc/cancel_booking", { method: "POST", body: { p_code: code, p_phone: phone } });
     $("lookup-result").textContent = done
-      ? "Your booking is cancelled."
+      ? "Your booking is cancelled." + (DEPOSIT_ENABLED ? " If you paid a deposit, please contact the salon about it." : "")
       : "No upcoming booking matches that code and number.";
     if (done) await showSlots();
   } catch (error) {
@@ -198,3 +285,4 @@ async function start() {
 }
 
 start();
+backFromPayment();

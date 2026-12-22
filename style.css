@@ -65,6 +65,7 @@ body {
 .hero-inner { max-width: 38rem; margin: 0 auto; }
 .hero h1 { margin: var(--space-2) 0 var(--space-1); font-size: clamp(2rem, 9vw, 3rem); line-height: 1.1; letter-spacing: -0.03em; }
 .hero p { margin: 0 0 var(--space-2); }
+.hero .result { color: var(--text); }
 
 .app > .error { margin: var(--space-2) 0; }
 .card {

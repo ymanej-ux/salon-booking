@@ -10,13 +10,16 @@ const db = new PGlite({ extensions: { btree_gist } });
 await db.exec(`
   create schema extensions;
   create schema auth;
-  create role anon nologin; create role authenticated nologin;
+  create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
   create table auth.users (id uuid primary key default gen_random_uuid(), email text);
   create function auth.uid() returns uuid language sql stable
     as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant usage on schema auth to anon, authenticated;
   grant execute on function auth.uid() to anon, authenticated;
-  grant usage on schema public to anon, authenticated;
+  grant usage on schema public to anon, authenticated, service_role;
+  -- like Supabase: every new function is given to everyone unless the SQL file takes it back
+  alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+  alter default privileges in schema public grant select on tables to service_role;
   grant usage on schema extensions to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
 `);
@@ -170,6 +173,44 @@ check("customer cannot set confirmation_sent_at", (await db.query(`update public
 await asRole("authenticated", owner);
 check("owner can set confirmation_sent_at",
   (await db.query(`update public.bookings set confirmation_sent_at = now() where booking_code=$1 returning confirmation_sent_at`, [c4])).rows[0]?.confirmation_sent_at != null);
+
+// --- Step 7: deposit ---
+await asRole("anon");
+const d = (await book(1, 3, 900, "Dep Test", "09401111111")).rows[0].code;
+const status = async (code, phone) => (await db.query(`select public.deposit_status($1,$2) r`, [code, phone])).rows[0].r;
+check("deposit starts at 0", (await status(d, "09401111111")) === 0);
+check("deposit_status needs the right phone", (await status(d, "09999999999")) === null);
+check("a customer cannot mark a deposit as paid", !!(await errorOf(`select public.deposit_paid('ref_1','pay_1',10000,'gcash')`)));
+check("a customer cannot call deposit_booking", !!(await errorOf(`select * from public.deposit_booking($1,'09401111111')`, [d])));
+check("a customer cannot add a payment row", !!(await errorOf(`insert into public.payments (booking_id, reference, checkout_id, checkout_url, amount_centavos, status) values (1,'ref_hack','c','u',10000,'paid')`)));
+await asRole("authenticated", owner);
+check("even the owner cannot add a payment row", !!(await errorOf(`insert into public.payments (booking_id, reference, checkout_id, checkout_url, amount_centavos, status) values (1,'ref_hack','c','u',10000,'paid')`)));
+check("even the owner cannot call deposit_paid", !!(await errorOf(`select public.deposit_paid('ref_1','pay_1',10000,'gcash')`)));
+await asRole("service_role");
+const info = (await db.query(`select * from public.deposit_booking($1,'09401111111')`, [d])).rows[0];
+check("the server sees the booking as payable and not paid", info.payable === true && info.paid === false && info.open_reference === null, JSON.stringify(info));
+await db.query(`insert into public.payments (booking_id, reference, checkout_id, checkout_url, amount_centavos) values ($1,'ref_1','co_1','https://pay.test/1',10000)`, [info.booking_id]);
+const paid = async (reference, amount) => (await db.query(`select public.deposit_paid($1,'pay_1',$2,'gcash') r`, [reference, amount])).rows[0].r;
+check("a wrong amount is not accepted", (await paid("ref_1", 100)) === "wrong_amount");
+check("an unknown payment is reported", (await paid("ref_nope", 10000)) === "unknown");
+check("the right amount marks it paid", (await paid("ref_1", 10000)) === "paid");
+check("the same event twice changes nothing", (await paid("ref_1", 10000)) === "already");
+await db.query(`insert into public.payments (booking_id, reference, checkout_id, checkout_url, amount_centavos) values ($1,'ref_2','co_2','https://pay.test/2',10000)`, [info.booking_id]);
+const open = async () => (await db.query(`select open_url from public.deposit_booking($1,'09401111111')`, [d])).rows[0].open_url;
+check("a fresh checkout page can be reused", (await open()) === "https://pay.test/2");
+await db.query(`select public.deposit_closed('ref_2')`);
+check("a failed checkout page is not reused", (await open()) === null);
+await db.query(`select public.deposit_closed('ref_1')`);
+check("closing never undoes a PAID deposit", (await paid("ref_1", 10000)) === "already");
+await db.query(`delete from public.payments where reference = 'ref_2'`).catch(() => db.exec("reset role; delete from public.payments where reference = 'ref_2'"));
+await asRole("anon");
+check("a customer cannot close a checkout", !!(await errorOf(`select public.deposit_closed('ref_1')`)));
+check("the customer now sees the paid deposit", (await status(d, "09401111111")) === 10000);
+check("a customer cannot read the payments table", !!(await errorOf(`select * from public.payments`)) || (await db.query(`select * from public.payments`)).rows.length === 0);
+await asRole("authenticated", stranger);
+check("a signed-in non-staff user sees no payments", (await db.query(`select * from public.payments`)).rows.length === 0);
+await asRole("authenticated", owner);
+check("the owner sees the payment", (await db.query(`select * from public.payments`)).rows.length === 1);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

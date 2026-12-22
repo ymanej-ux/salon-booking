@@ -225,3 +225,90 @@ on conflict (name) do nothing;
 -- ===== AFTER you create the owner's user (Authentication > Users), run this line by itself,
 --       with the owner's email in place of the example, and without the two dashes: =====
 -- insert into public.salon_staff (user_id) select u.id from auth.users u where u.email = 'owner@example.com';
+
+-- ===== Step 7: online deposit (Maya sandbox) =====
+-- One row per checkout page we opened at Maya. Only the server functions write here
+-- (they use the server key). The owner can read it. Customers cannot.
+create table if not exists public.payments (
+  id                  bigint generated always as identity primary key,
+  booking_id          bigint not null references public.bookings (id) on delete restrict,
+  reference           text not null unique,             -- our number, sent to Maya
+  checkout_id         text not null,
+  checkout_url        text not null,
+  amount_centavos     integer not null check (amount_centavos >= 100),
+  status              text not null default 'pending' check (status in ('pending', 'paid', 'expired')),
+  payment_id          text,
+  method              text,
+  created_at          timestamptz not null default now(),
+  paid_at             timestamptz
+);
+create index if not exists payments_by_booking on public.payments (booking_id);
+
+alter table public.payments enable row level security;
+drop policy if exists "staff reads payments" on public.payments;
+create policy "staff reads payments" on public.payments for select to authenticated using (public.is_staff());
+grant select on public.payments to authenticated;
+grant select, insert, update on public.payments to service_role;
+
+-- How much deposit is paid for MY booking (needs code AND phone). NULL = no such booking.
+create or replace function public.deposit_status(p_code text, p_phone text)
+returns integer
+language sql security definer set search_path = ''
+as $$
+  select coalesce((select sum(p.amount_centavos) from public.payments p where p.booking_id = b.id and p.status = 'paid'), 0)::integer
+  from public.bookings b
+  where b.booking_code = upper(trim(p_code))
+    and b.contact_number = regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g');
+$$;
+
+-- SERVER ONLY: what the deposit function needs to know about a booking
+create or replace function public.deposit_booking(p_code text, p_phone text)
+returns table (booking_id bigint, booking_code text, service_name text, price numeric, payable boolean, paid boolean,
+               open_reference text, open_checkout_id text, open_url text)
+language sql security definer set search_path = ''
+as $$
+  select b.id, b.booking_code, s.name, s.price,
+    b.status in ('pending', 'confirmed') and b.booking_date + b.start_time > (now() at time zone 'Asia/Manila'),
+    exists (select 1 from public.payments p where p.booking_id = b.id and p.status = 'paid'),
+    o.reference, o.checkout_id, o.checkout_url
+  from public.bookings b join public.services s on s.id = b.service_id
+  left join lateral (select p.reference, p.checkout_id, p.checkout_url from public.payments p
+     where p.booking_id = b.id and p.status = 'pending' and p.created_at > now() - interval '60 minutes'
+     order by p.id desc limit 1) o on true
+  where b.booking_code = upper(trim(p_code))
+    and b.contact_number = regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g');
+$$;
+
+-- SERVER ONLY: called after Maya says the money is in. Safe to call twice.
+create or replace function public.deposit_paid(p_reference text, p_payment text, p_amount integer, p_method text)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.payments
+     set status = 'paid', payment_id = p_payment, method = p_method, paid_at = now()
+   where reference = p_reference and status <> 'paid' and amount_centavos = p_amount;
+  if found then return 'paid'; end if;
+  if exists (select 1 from public.payments where reference = p_reference and status = 'paid') then return 'already'; end if;
+  if exists (select 1 from public.payments where reference = p_reference) then return 'wrong_amount'; end if;
+  return 'unknown';
+end;
+$$;
+
+-- SERVER ONLY: a checkout that failed, expired or was cancelled is closed
+create or replace function public.deposit_closed(p_reference text)
+returns void
+language sql security definer set search_path = ''
+as $$
+  update public.payments set status = 'expired' where reference = p_reference and status = 'pending';
+$$;
+
+revoke all on function public.deposit_status(text, text) from public;
+revoke all on function public.deposit_closed(text) from public, anon, authenticated;
+grant execute on function public.deposit_closed(text) to service_role;
+grant execute on function public.deposit_status(text, text) to anon, authenticated;
+-- Supabase gives new functions to everyone by default, so take these two away by name
+revoke all on function public.deposit_booking(text, text) from public, anon, authenticated;
+revoke all on function public.deposit_paid(text, text, integer, text) from public, anon, authenticated;
+grant execute on function public.deposit_booking(text, text) to service_role;
+grant execute on function public.deposit_paid(text, text, integer, text) to service_role;

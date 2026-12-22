@@ -43,6 +43,7 @@ check("CSP blocks other sites from taking the form (form-action 'none')", pages.
 
 // 3. Secrets must not be in any file that goes to GitHub
 const secretPatterns = [
+  ["Maya key", /\b[sp]k-[A-Za-z0-9]{30,}/],
   ["Supabase secret key", /sb_secret_[A-Za-z0-9_-]{10,}/],
   ["Resend API key", /\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9_]{10,}|\bre_[A-Za-z0-9]{24,}/],
   ["private key block", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],

@@ -11,7 +11,8 @@ Written for the salon owner and for the developer. Plain words on purpose.
 | **Bookings** (names, phone numbers, emails) | **No** | Only signed-in staff can read them. A customer can only look up THEIR booking with code + phone. |
 | The staff list (`salon_staff`) | No | A stranger sees nothing, and cannot add themselves. |
 | Resend API key | **No, never in code** | Lives only in Supabase Secrets. |
-| Supabase `secret` / `service_role` key | **No, never used by this app** | If you ever see one in a file or in GitHub, treat it as leaked (see "If something leaks"). |
+| Maya keys and webhook token | **No, never in code** | `.env` (ignored by git) and Supabase Secrets. |
+| Supabase `secret` / `service_role` key | **No, never in code** (used only inside the two payment functions, where Supabase supplies it) | If you ever see one in a file or in GitHub, treat it as leaked (see "If something leaks"). |
 
 ## How each door is locked
 - **Row-level security** is ON for every table. Customers have no direct access to `bookings`; they use 4 small functions
@@ -24,6 +25,10 @@ Written for the salon owner and for the developer. Plain words on purpose.
 - **Web pages**: a strict Content-Security-Policy (only our own scripts, only our own Supabase project), no inline scripts,
   no `innerHTML`/`eval`. That makes it very hard to inject code into the pages (XSS).
 - **Brute force**: a booking code is 8 random hex characters AND the phone number is needed, so guessing is not practical.
+
+- **Deposit**: the amount is decided on the server. Only `maya-webhook` marks a payment as paid. Maya's messages
+  have no signature, so it checks a secret token in the address and then asks Maya with the secret key. Those two functions run with "Verify JWT" OFF on purpose.
+  Nobody, not even the owner, can add a payment through the app.
 
 ## Known limitations (read these)
 1. **Fake bookings can block the schedule.** Anyone can book through the public page, and a "waiting" booking already

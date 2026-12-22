@@ -45,7 +45,8 @@ function longDate(date) {
   });
 }
 
-function buildEmail(b, salon, siteUrl) {
+function buildEmail(b, salon, siteUrl, deposit) {
+  const payNote = deposit ? "₱" + deposit + " deposit paid, the rest at the salon" : "pay at the salon";
   const when = longDate(b.booking_date) + ", " + clock(b.start_time) + " – " + clock(b.end_time);
   const price = "₱" + Number(b.services.price);
   const shortDate = new Date(b.booking_date + "T00:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
@@ -55,7 +56,7 @@ function buildEmail(b, salon, siteUrl) {
     "",
     "Your booking at " + salon + " is confirmed.",
     "",
-    "Service: " + b.services.name + " (" + price + ", pay at the salon)",
+    "Service: " + b.services.name + " (" + price + ", " + payNote + ")",
     "Stylist: " + b.stylists.name,
     "When: " + when,
     "Booking code: " + b.booking_code,
@@ -72,7 +73,7 @@ function buildEmail(b, salon, siteUrl) {
     "<h2>Your booking is confirmed</h2>" +
     "<p>Hi " + escapeHtml(b.customer_name) + ", your booking at " + escapeHtml(salon) + " is confirmed.</p>" +
     '<table style="border-collapse:collapse">' +
-    row("Service", b.services.name + " (" + price + ", pay at the salon)") +
+    row("Service", b.services.name + " (" + price + ", " + payNote + ")") +
     row("Stylist", b.stylists.name) +
     row("When", when) +
     row("Booking code", b.booking_code) +
@@ -128,7 +129,15 @@ Deno.serve(async (req) => {
   if (!key) return reply(500, { message: "NOT_CONFIGURED" });
   const salon = Deno.env.get("SALON_NAME") || "Salon Booking";
   const siteUrl = Deno.env.get("SITE_URL") || "https://ymanej-ux.github.io/salon-booking/";
-  const mail = buildEmail(b, salon, siteUrl);
+  // Was a deposit paid? If this cannot be read (no payments table yet), send the email without it.
+  let deposit = 0;
+  try {
+    const paid = await fetch(base + "/rest/v1/payments?booking_id=eq." + id + "&status=eq.paid&select=status,amount_centavos", { headers: asOwner });
+    if (paid.ok) deposit = (await paid.json()).filter((p) => p.status === "paid").reduce((sum, p) => sum + p.amount_centavos, 0) / 100;
+  } catch {
+    // keep 0
+  }
+  const mail = buildEmail(b, salon, siteUrl, deposit);
   let sent;
   try {
     sent = await fetch("https://api.resend.com/emails", {

@@ -38,6 +38,9 @@ When the owner presses Confirm, the admin page asks the Edge Function `send-conf
 4. Resend's test sender (`onboarding@resend.dev`) can only email the address of your own Resend account.
    To email any customer, verify a domain in Resend and set `FROM_EMAIL` to an address on it.
 
+## Online deposit (step 7, sandbox only, switched off)
+Maya or card through Maya Checkout (sandbox). See `PAYMENTS.md`. Off until `DEPOSIT_ENABLED` in `config.js` is `true`.
+
 ## Owner setup (one time)
 1. Supabase > Authentication > Users > create the owner user (turn "Allow new users to sign up" OFF afterwards).
 2. Supabase SQL Editor, replace the email with the owner's:
