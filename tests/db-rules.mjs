@@ -36,6 +36,10 @@ function check(name, ok, extra = "") {
 async function asRole(role, uid = "") {
   await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${uid}', false); ${role ? "set role " + role : ""}`);
 }
+// true when a write is refused, or changes no rows
+async function nothing(sql, params = []) {
+  try { return (await db.query(sql, params)).rows.length === 0; } catch (e) { return /permission denied/.test(e.message); }
+}
 async function errorOf(sql, params = []) {
   try { await db.query(sql, params); return null; } catch (e) { return String(e.message); }
 }
@@ -87,15 +91,15 @@ check("cancel with wrong phone does nothing", (await db.query(`select public.can
 
 // --- Privacy: who can read bookings? ---
 check("anon cannot read bookings (0 rows)", (await db.query(`select count(*)::int c from public.bookings`)).rows[0].c === 0);
-check("anon cannot change bookings", (await db.query(`update public.bookings set status='confirmed' returning id`)).rows.length === 0);
-check("anon cannot delete bookings", (await db.query(`delete from public.bookings returning id`)).rows.length === 0);
+check("anon cannot change bookings", (await nothing(`update public.bookings set status='confirmed' returning id`)));
+check("anon cannot delete bookings", (await nothing(`delete from public.bookings returning id`)));
 await asRole("");
 const stranger = (await db.query(`insert into auth.users (email) values ('stranger@example.com') returning id`)).rows[0].id;
 const owner = (await db.query(`insert into auth.users (email) values ('owner@example.com') returning id`)).rows[0].id;
 await db.query(`insert into public.salon_staff (user_id) values ($1)`, [owner]);
 await asRole("authenticated", stranger);
 check("signed-in NON-staff sees 0 bookings", (await db.query(`select count(*)::int c from public.bookings`)).rows[0].c === 0);
-check("signed-in NON-staff cannot confirm", (await db.query(`update public.bookings set status='confirmed' returning id`)).rows.length === 0);
+check("signed-in NON-staff cannot confirm", (await nothing(`update public.bookings set status='confirmed' returning id`)));
 
 // --- Owner: see, confirm, cancel ---
 await asRole("authenticated", owner);
@@ -121,14 +125,14 @@ const c3 = (await book(2, 3, 780, "Mia Tan", "09231234567")).rows[0].code; // 1:
 await db.query(`select public.cancel_booking($1,'09231234567')`, [c3]); // the customer cancels first
 await asRole("authenticated", owner);
 check("owner cannot CONFIRM a booking the customer already cancelled",
-  (await db.query(`update public.bookings set status='confirmed' where booking_code=$1 and status='pending' returning id`, [c3])).rows.length === 0);
+  (await nothing(`update public.bookings set status='confirmed' where booking_code=$1 and status='pending' returning id`, [c3])));
 await asRole("anon");
 const c4 = (await book(2, 3, 840, "Nina Go", "09241234567")).rows[0].code; // 2:00 PM, Carla
 await asRole("authenticated", owner);
 check("owner confirms a pending booking",
   (await db.query(`update public.bookings set status='confirmed', confirmed_at=now() where booking_code=$1 and status='pending' returning id`, [c4])).rows.length === 1);
 check("confirming it a second time changes nothing",
-  (await db.query(`update public.bookings set status='confirmed' where booking_code=$1 and status='pending' returning id`, [c4])).rows.length === 0);
+  (await nothing(`update public.bookings set status='confirmed' where booking_code=$1 and status='pending' returning id`, [c4])));
 check("owner can cancel a confirmed booking",
   (await db.query(`update public.bookings set status='cancelled', cancellation_source='staff' where booking_code=$1 and status in ('pending','confirmed') returning id`, [c4])).rows.length === 1);
 check("the owner's list can join service and stylist names",
@@ -152,24 +156,24 @@ check("a name with HTML is stored as plain text (escaped later in the email)",
 check("anon cannot add themselves to salon_staff", !!(await errorOf(`insert into public.salon_staff (user_id) values (gen_random_uuid())`)));
 check("anon cannot add a service", !!(await errorOf(`insert into public.services (name, minutes) values ('Free haircut', 15)`)));
 check("anon cannot add a stylist", !!(await errorOf(`insert into public.stylists (name) values ('Fake')`)));
-check("anon cannot change a service price", (await db.query(`update public.services set price = 0 returning id`)).rows.length === 0);
-check("anon cannot delete services", (await db.query(`delete from public.services returning id`)).rows.length === 0);
+check("anon cannot change a service price", (await nothing(`update public.services set price = 0 returning id`)));
+check("anon cannot delete services", (await nothing(`delete from public.services returning id`)));
 check("anon cannot insert a booking directly", !!(await errorOf(`insert into public.bookings (booking_code, customer_name, contact_number, service_id, stylist_id, booking_date, start_time, end_time) values ('SB-HACK0001','Hacker','09999999999',1,1,'2030-01-01','10:00','10:30')`)));
 check("anon is not staff", (await db.query(`select public.is_staff() s`)).rows[0].s === false);
 await asRole("authenticated", stranger);
 check("a signed-in non-staff user cannot add themselves to salon_staff", !!(await errorOf(`insert into public.salon_staff (user_id) values ($1)`, [stranger])));
 check("a signed-in non-staff user cannot add staff for someone else", !!(await errorOf(`insert into public.salon_staff (user_id) values ($1)`, [owner])));
-check("a signed-in non-staff user cannot change services", (await db.query(`update public.services set price = 0 returning id`)).rows.length === 0);
+check("a signed-in non-staff user cannot change services", (await nothing(`update public.services set price = 0 returning id`)));
 check("a signed-in non-staff user is not staff", (await db.query(`select public.is_staff() s`)).rows[0].s === false);
 check("a non-staff user sees nobody in salon_staff", (await db.query(`select count(*)::int c from public.salon_staff`)).rows[0].c === 0);
 await asRole("authenticated", owner);
 check("the owner is staff", (await db.query(`select public.is_staff() s`)).rows[0].s === true);
-check("even the owner cannot delete bookings through the app (history is kept)", (await db.query(`delete from public.bookings returning id`)).rows.length === 0);
+check("even the owner cannot delete bookings through the app (history is kept)", (await nothing(`delete from public.bookings returning id`)));
 check("even the owner cannot add staff through the app (only in the dashboard)", !!(await errorOf(`insert into public.salon_staff (user_id) values ($1)`, [stranger])));
 
 // --- Step 5: remembering that the confirmation email was sent ---
 await asRole("anon");
-check("customer cannot set confirmation_sent_at", (await db.query(`update public.bookings set confirmation_sent_at = now() returning id`)).rows.length === 0);
+check("customer cannot set confirmation_sent_at", (await nothing(`update public.bookings set confirmation_sent_at = now() returning id`)));
 await asRole("authenticated", owner);
 check("owner can set confirmation_sent_at",
   (await db.query(`update public.bookings set confirmation_sent_at = now() where booking_code=$1 returning confirmation_sent_at`, [c4])).rows[0]?.confirmation_sent_at != null);
@@ -211,6 +215,44 @@ await asRole("authenticated", stranger);
 check("a signed-in non-staff user sees no payments", (await db.query(`select * from public.payments`)).rows.length === 0);
 await asRole("authenticated", owner);
 check("the owner sees the payment", (await db.query(`select * from public.payments`)).rows.length === 1);
+
+// --- Security review (step 79) ---
+await asRole("");
+await db.exec("delete from public.booking_log");
+const fresh = async (headers) => { await asRole("anon"); await db.query(`select set_config('request.headers', $1, false)`, [headers]); };
+const tryBook = (n, start, name = "Flood Test", sty = 1, offset = 1) => errorOf(
+  `select public.create_booking(1,$1,$2::date + $3::int,$4,$5,$6,null)`, [sty, day, offset, start, name, "0950" + String(n).padStart(7, "0")]);
+await fresh('{"cf-connecting-ip":"203.0.113.7"}');
+let made = 0;
+for (let i = 0; i < 10; i++) if (!(await tryBook(i, 540 + i * 60))) made++;
+check("one connection can make 10 bookings", made === 10, String(made));
+check("the 11th from the same connection is refused, even with a new phone number", (await tryBook(10, 540, "Flood Test", 2))?.includes("TOO_MANY_HERE"));
+check("a faked x-forwarded-for does not get around it", await (async () => {
+  await fresh('{"cf-connecting-ip":"203.0.113.7","x-forwarded-for":"198.51.100.1"}');
+  return (await tryBook(11, 540, "Flood Test", 2))?.includes("TOO_MANY_HERE");
+})());
+await fresh('{"cf-connecting-ip":"203.0.113.8"}');
+check("another connection can still book", !(await tryBook(12, 540, "Flood Test", 2)));
+let total = 11;
+for (let i = 0; i < 19; i++) {
+  await fresh(`{"cf-connecting-ip":"198.51.100.${i}"}`);
+  if (!(await tryBook(100 + i, 540 + (i % 10) * 60, "Flood Test", 3, 2 + Math.floor(i / 10)))) total++;
+}
+check("30 bookings fit in one hour", total === 30, String(total));
+await fresh('{"cf-connecting-ip":"198.51.100.200"}');
+check("the 31st in one hour is refused (BUSY)", (await tryBook(200, 540, "Flood Test", 2, 3))?.includes("BUSY"));
+check("a visitor cannot read or empty the booking log", !!(await errorOf(`select * from public.booking_log`)) && !!(await errorOf(`delete from public.booking_log`)));
+await asRole("");
+check("the log keeps a scrambled address, never the address itself",
+  (await db.query(`select count(*)::int c from public.booking_log where ip_hash ~ '^[0-9a-f]{32}$'`)).rows[0].c === 30);
+await db.exec("delete from public.booking_log");
+await fresh("");
+for (const name of ["Visit http://bad.example now", "www.free-prize.test", "Claim at prize-salon.com", "a@b.co"])
+  check("a link in the name is refused: " + name, (await tryBook(300, 540, name, 2, 3))?.includes("BAD_NAME"));
+check("a normal name with dots is accepted (Ma. Cristina Jr.)", !(await tryBook(301, 540, "Ma. Cristina D. Reyes Jr.", 2, 3)));
+await asRole("authenticated", owner);
+check("a staff login cannot rewrite a customer's email", !!(await errorOf(`update public.bookings set email='thief@example.com'`)));
+check("visitors and staff cannot truncate bookings", !!(await errorOf(`truncate public.bookings cascade`)));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

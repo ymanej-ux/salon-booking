@@ -208,6 +208,13 @@ $("login-form").addEventListener("submit", async (event) => {
   }
 });
 
+// Another website could show this page inside a hidden frame and trick the owner into clicking.
+// GitHub Pages cannot send the header that forbids it, so the page hides itself.
+if (window.top !== window.self) {
+  document.body.textContent = "Open this page directly, not inside another website.";
+  throw new Error("framed");
+}
+
 $("date").value = manilaNow().date;
 $("date").addEventListener("change", loadBookings);
 $("refresh").addEventListener("click", loadBookings);

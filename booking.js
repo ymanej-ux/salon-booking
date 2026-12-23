@@ -7,13 +7,15 @@ let slotRequest = 0; // to ignore an old, slow answer
 // What the database says (error codes) -> what a customer can understand
 const MESSAGES = {
   SLOT_TAKEN: "Sorry, someone just booked that time. Please choose another.",
-  BAD_NAME: "Please type your name (at least 2 letters).",
+  BAD_NAME: "Please type your name only (2 to 60 letters, no web links).",
   BAD_PHONE: "Please type a mobile number like 09171234567.",
   BAD_TIME: "That time is no longer available. Please choose another.",
   BAD_EMAIL: "Please check your email address, or leave it empty.",
   BAD_SERVICE: "That service is not available. Please choose another.",
   BAD_STYLIST: "That stylist is not available. Please choose another.",
   TOO_MANY: "This number already has 3 upcoming bookings.",
+  TOO_MANY_HERE: "Too many bookings from this connection today. Please call or visit the salon.",
+  BUSY: "We are getting too many bookings right now. Please try again in an hour.",
 };
 
 const STATUS_TEXT = {

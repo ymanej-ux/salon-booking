@@ -31,16 +31,27 @@ Written for the salon owner and for the developer. Plain words on purpose.
   Nobody, not even the owner, can add a payment through the app.
 
 ## Known limitations (read these)
-1. **Fake bookings can block the schedule.** Anyone can book through the public page, and a "waiting" booking already
-   reserves the time. A prankster or a bot could fill many slots with fake names and numbers.
-   *Now:* the owner sees all waiting bookings at the top of the admin page and can cancel fakes; one phone number may
-   hold at most 3 upcoming bookings. *Better later:* a bot check (for example Cloudflare Turnstile) in front of booking,
+1. **Fake bookings can still block the schedule.** Anyone can book through the public page, and a "waiting" booking already
+   reserves the time.
+   *Now:* one phone number may hold 3 upcoming bookings, one internet connection may make 10 bookings in 24 hours,
+   and everybody together 30 in an hour. This slows an attacker down but does not stop one with many connections, and
+   while the hourly limit is reached, real customers must wait too. The owner can cancel fakes in the admin page.
+   *Better later:* a bot check (for example Cloudflare Turnstile) in front of booking,
    and automatic release of "waiting" bookings that were not confirmed within 24 hours.
 2. **GitHub Pages cannot send security headers**, so the policy is set in `<meta>` tags. One protection that needs a real
    header (`frame-ancestors`, which stops another site from putting the admin page in a hidden frame) is therefore missing.
 3. **Free Resend test sender** only emails the address of your own Resend account. To email customers, verify a domain.
 4. **A customer can type someone else's email.** That person gets one confirmation email only after the owner confirmed it.
 5. **No two-step login (MFA)** for the owner yet. Use a long, unique password.
+
+6. **All GitHub Pages sites of one account share one web address** (`ymanej-ux.github.io`). A security hole in another
+   of your pages could reach the staff sign-in if both are used in the same tab. For a real client, use a separate domain.
+
+## Security review (2026-12-23)
+No secret key was found in the files or git history, and no SQL injection or XSS. Fixed, most dangerous first:
+filling the schedule with made-up phone numbers; web links in a customer name ending up in the salon's email;
+write permissions wider than the app needs; the admin page working inside another site's frame.
+These take effect only after `supabase-setup.sql` is run again AND the website changes are pushed.
 
 ## Owner checklist (things only you can do, in the Supabase dashboard)
 Status on 2026-12-21. Items marked "checked" were confirmed by `npm run check:live` (20 passed, 0 failed);

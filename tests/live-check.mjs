@@ -75,6 +75,10 @@ r.status === 200 && r.json === false ? pass("cancel_booking with a wrong code + 
 r = await call("/rest/v1/rpc/create_booking", { method: "POST", body: { p_service: 1, p_stylist: 1, p_date: "2000-01-01", p_start: 600, p_name: "x", p_phone: "1", p_email: null } });
 r.status >= 400 ? pass("create_booking refuses bad data (HTTP " + r.status + ", " + (r.json?.message || "") + ")") : fail("create_booking accepted bad data!", r.text.slice(0, 120));
 
+// The phone is bad on purpose, so nothing can be created. The NEW database rules refuse the link in the name first.
+r = await call("/rest/v1/rpc/create_booking", { method: "POST", body: { p_service: 1, p_stylist: 1, p_date: "2000-01-01", p_start: 600, p_name: "www.example.com", p_phone: "1", p_email: null } });
+r.json?.message === "BAD_NAME" ? pass("a web link in a name is refused") : fail("the database is not updated yet: run supabase-setup.sql again", r.json?.message);
+
 // 5. The Edge Function must demand the OWNER's login
 r = await call("/functions/v1/send-confirmation", { method: "POST", body: { booking_id: 1 } });
 if (r.status === 404) note("the email function is not deployed yet (nothing to check)");

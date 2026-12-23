@@ -72,7 +72,7 @@ const tables = [...sql.matchAll(/create table if not exists public\.(\w+)/g)].ma
 for (const t of tables) check(`database: row-level security is ON for ${t}`, new RegExp(`alter table public\\.${t} enable row level security`).test(sql));
 check("database: functions run with search_path = '' (no look-alike tricks)",
   [...sql.matchAll(/security definer/g)].length === [...sql.matchAll(/security definer set search_path = ''/g)].length);
-check("database: no table is opened to everyone with 'grant ... to anon'", !/grant\s+(all|insert|update|delete)[^;]*on\s+(table\s+)?public\./i.test(sql));
+check("database: no table is opened to everyone with 'grant ... to anon'", !/grant\s+(all|insert|update|delete)[^;]*on\s+(table\s+)?public\.[^;]*\bto\b[^;]*\b(anon|public)\b/i.test(sql));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

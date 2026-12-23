@@ -104,6 +104,36 @@ drop policy if exists "staff changes bookings" on public.bookings;
 create policy "staff changes bookings" on public.bookings for update to authenticated
   using (public.is_staff()) with check (public.is_staff());
 
+-- A short memory of who booked in the last 24 hours, to stop one person from filling the schedule.
+-- It keeps a scrambled (hashed) internet address, never the address itself. Nobody can read it from outside.
+create table if not exists public.booking_log (
+  id         bigint generated always as identity primary key,
+  ip_hash    text,
+  created_at timestamptz not null default now()
+);
+alter table public.booking_log enable row level security;
+revoke all on public.booking_log from anon, authenticated;
+
+-- The visitor's internet address, scrambled. NULL if it is not known.
+create or replace function public.visitor_hash()
+returns text
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_headers json;
+  v_ip inet;
+begin
+  v_headers := nullif(current_setting('request.headers', true), '')::json;
+  -- cf-connecting-ip is written by Cloudflare (in front of Supabase), so a visitor cannot fake it
+  v_ip := nullif(trim(coalesce(v_headers ->> 'cf-connecting-ip', split_part(v_headers ->> 'x-forwarded-for', ',', 1))), '')::inet;
+  if family(v_ip) = 6 then v_ip := network(set_masklen(v_ip, 64))::inet; end if; -- one home has many IPv6 addresses
+  return md5(host(v_ip));
+exception
+  when others then return null;
+end;
+$$;
+revoke all on function public.visitor_hash() from public, anon, authenticated;
+
 -- ===== What customers are allowed to do: only these functions =====
 -- Opening hours: 9:00 AM to 7:00 PM, start times every 30 minutes, up to 14 days ahead.
 
@@ -131,10 +161,13 @@ declare
   v_email   text := nullif(trim(p_email), '');
   v_minutes integer;
   v_end     integer;
+  v_visitor text := public.visitor_hash();
   v_code    text := 'SB-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
 begin
   -- no new lines or other control characters in a name (it ends up in an email)
-  if v_name is null or char_length(v_name) not between 2 and 150 or v_name ~ '[[:cntrl:]]' then raise exception 'BAD_NAME'; end if;
+  if v_name is null or char_length(v_name) not between 2 and 60 or v_name ~ '[[:cntrl:]]' then raise exception 'BAD_NAME'; end if;
+  -- no web links in a name: the salon's email would carry a stranger's link to whatever address they typed
+  if v_name ~* '(://|www\.|@|[a-z0-9-]\.(com|net|org|ph|xyz|info|io|ly|ru|top|link|site|online)\M)' then raise exception 'BAD_NAME'; end if;
   if v_phone !~ '^09[0-9]{9}$' then raise exception 'BAD_PHONE'; end if;
   -- ONE plain address: letters, numbers and . _ % + - then @ then a domain with a dot. No spaces, commas or new lines.
   if v_email is not null and (char_length(v_email) > 150
@@ -154,7 +187,19 @@ begin
     raise exception 'BAD_TIME';
   end if;
 
-  -- simple protection against someone filling up the whole schedule
+  -- Protection against someone filling up the whole schedule.
+  -- One booking at a time from here on, so many requests sent together cannot all slip under a limit.
+  perform pg_advisory_xact_lock(hashtext('salon.create_booking'));
+  delete from public.booking_log where created_at < now() - interval '24 hours';
+  -- one internet connection: 10 bookings a day (roomy, because mobile phones often share one address)
+  if (select count(*) from public.booking_log l where l.ip_hash = v_visitor) >= 10 then
+    raise exception 'TOO_MANY_HERE';
+  end if;
+  -- everybody together: 30 new bookings an hour, far more than a real salon gets
+  if (select count(*) from public.booking_log l where l.created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'BUSY';
+  end if;
+  -- one phone number: 3 upcoming bookings
   if (select count(*) from public.bookings b
       where b.contact_number = v_phone and b.status in ('pending', 'confirmed') and b.booking_date >= v_now::date) >= 3 then
     raise exception 'TOO_MANY';
@@ -164,6 +209,7 @@ begin
                                customer_name, contact_number, email, booking_code)
   values (p_service, p_stylist, p_date, make_time(p_start / 60, p_start % 60, 0), make_time(v_end / 60, v_end % 60, 0),
           v_name, v_phone, v_email, v_code);
+  insert into public.booking_log (ip_hash) values (v_visitor);
   return v_code;
 exception
   when exclusion_violation then raise exception 'SLOT_TAKEN';
@@ -210,6 +256,14 @@ grant execute on function public.create_booking(bigint, bigint, date, integer, t
 grant execute on function public.get_booking(text, text) to anon, authenticated;
 grant execute on function public.cancel_booking(text, text) to anon, authenticated;
 
+-- ===== Only the writes the app really needs =====
+-- Row-level security already blocks strangers. This is a second lock: visitors cannot write to any table,
+-- and even a signed-in staff page can change only a booking's status (not names, phones, emails or times).
+revoke insert, update, delete, truncate, references, trigger
+  on public.services, public.stylists, public.salon_staff, public.bookings from anon, authenticated;
+grant update (status, confirmed_at, confirmation_sent_at, cancelled_at, cancellation_source, updated_at)
+  on public.bookings to authenticated;
+
 -- ===== Sample data (change the names and prices later in Table Editor) =====
 insert into public.services (name, minutes, price, display_order) values
   ('Haircut',               45,  250, 1),
@@ -245,6 +299,7 @@ create table if not exists public.payments (
 create index if not exists payments_by_booking on public.payments (booking_id);
 
 alter table public.payments enable row level security;
+revoke insert, update, delete, truncate, references, trigger on public.payments from anon, authenticated;
 drop policy if exists "staff reads payments" on public.payments;
 create policy "staff reads payments" on public.payments for select to authenticated using (public.is_staff());
 grant select on public.payments to authenticated;
