@@ -6,6 +6,15 @@ const OPEN_MIN = 540;
 const CLOSE_MIN = 1140;
 const STEP_MIN = 30;
 
+// Customers (and phone autofill) often write +63 917... or leave out the 0. The database wants 09XXXXXXXXX.
+// Anything else is returned unchanged, so the database can refuse it.
+function localPhone(text) {
+  const digits = text.replace(/[^0-9]/g, "");
+  if (/^639[0-9]{9}$/.test(digits)) return "0" + digits.slice(2);
+  if (/^9[0-9]{9}$/.test(digits)) return "0" + digits;
+  return text;
+}
+
 // serviceMinutes: how long the service takes
 // busy:           [[start, end], ...] the bookings that already exist for this stylist and day
 // date, today:    "2026-12-22" style text (same format, so they compare correctly)

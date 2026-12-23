@@ -26,6 +26,59 @@ const STATUS_TEXT = {
   no_show: "Missed",
 };
 
+// Which box to put the cursor in when the database says it is wrong
+const FIELD_FOR = { BAD_NAME: "name", BAD_PHONE: "phone", BAD_EMAIL: "email" };
+
+// ---- Remember the form in this tab, so the Back button or a reload does not wipe it ----
+// sessionStorage is erased when the tab is closed.
+const DRAFT_KEY = "booking-draft"; // what the customer is typing
+const DONE_KEY = "booking-done"; // the last "Request sent!" with the booking code
+
+function remember(key, value) {
+  try {
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+    else sessionStorage.removeItem(key);
+  } catch {
+    // storage is blocked: the page still works
+  }
+}
+
+function recall(key) {
+  try {
+    return JSON.parse(sessionStorage.getItem(key));
+  } catch {
+    return null; // blocked or damaged
+  }
+}
+
+function saveDraft() {
+  const slot = document.querySelector('input[name="slot"]:checked');
+  remember(DRAFT_KEY, {
+    service: $("service").value,
+    stylist: $("stylist").value,
+    date: $("date").value,
+    slot: slot ? slot.value : "",
+    name: $("name").value,
+    phone: $("phone").value,
+    email: $("email").value,
+  });
+}
+
+// Put the choices back, after the services and stylists have loaded
+function restoreChoices(draft) {
+  if (!draft) return;
+  for (const id of ["service", "stylist"]) {
+    if ([...$(id).options].some((o) => o.value === draft[id])) $(id).value = draft[id];
+  }
+  if (draft.date >= $("date").min && draft.date <= $("date").max) $("date").value = draft.date;
+}
+
+function restoreSlot(draft) {
+  const slot = [...document.querySelectorAll('input[name="slot"]')].find((s) => draft && s.value === draft.slot);
+  if (slot && !slot.disabled) slot.checked = true;
+  showSummary();
+}
+
 function messageFor(error) {
   if (error instanceof TypeError) return "No internet. Please try again.";
   return MESSAGES[error.message] || "Something went wrong. Please try again.";
@@ -178,12 +231,16 @@ $("slots").addEventListener("change", showSummary);
 $("service").addEventListener("change", showSlots);
 $("stylist").addEventListener("change", showSlots);
 $("date").addEventListener("change", showSlots);
+// Any new choice or typing: remove the old red message and save the form
+$("book-form").addEventListener("input", () => {
+  $("book-error").textContent = "";
+  saveDraft();
+});
 
 $("book-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  // The last "Request sent!" stays on screen until a new booking works, so the code is not lost
   $("book-error").textContent = "";
-  $("book-result").textContent = "";
-  offerDeposit("book-pay", null);
   const slot = document.querySelector('input[name="slot"]:checked');
   if (!slot) {
     $("book-error").textContent = "Please choose a time.";
@@ -193,6 +250,7 @@ $("book-form").addEventListener("submit", async (event) => {
   const stylist = chosenStylist();
   const button = $("book-button");
   button.disabled = true;
+  const phone = localPhone($("phone").value);
   try {
     const code = await api("/rest/v1/rpc/create_booking", {
       method: "POST",
@@ -202,7 +260,7 @@ $("book-form").addEventListener("submit", async (event) => {
         p_date: $("date").value,
         p_start: Number(slot.value),
         p_name: $("name").value,
-        p_phone: $("phone").value,
+        p_phone: phone,
         p_email: $("email").value,
       },
     });
@@ -212,10 +270,13 @@ $("book-form").addEventListener("submit", async (event) => {
       rangeMin(start, start + service.minutes) + ". Your booking code is " + code +
       ". Save it: you need it to check or cancel. The salon will confirm your booking" +
       ($("email").value.trim() ? " and email you." : ".");
-    offerDeposit("book-pay", code, $("phone").value);
+    offerDeposit("book-pay", code, phone);
+    remember(DONE_KEY, { text: $("book-result").textContent, code, phone });
+    remember(DRAFT_KEY, null);
     await showSlots();
   } catch (error) {
     $("book-error").textContent = messageFor(error);
+    if (FIELD_FOR[error.message]) $(FIELD_FOR[error.message]).focus();
     if (error.message === "SLOT_TAKEN" || error.message === "BAD_TIME") await showSlots();
   } finally {
     button.disabled = false;
@@ -227,7 +288,7 @@ $("lookup-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   offerDeposit("lookup-pay", null);
   const code = $("code").value.trim();
-  const phone = $("lookup-phone").value.trim();
+  const phone = localPhone($("lookup-phone").value.trim());
   if (!code || !phone) {
     $("lookup-result").textContent = "Please type your booking code and mobile number.";
     return;
@@ -253,7 +314,7 @@ $("lookup-form").addEventListener("submit", async (event) => {
 
 $("cancel-button").addEventListener("click", async () => {
   const code = $("code").value.trim();
-  const phone = $("lookup-phone").value.trim();
+  const phone = localPhone($("lookup-phone").value.trim());
   if (!code || !phone) {
     $("lookup-result").textContent = "Please type your booking code and mobile number.";
     return;
@@ -265,6 +326,11 @@ $("cancel-button").addEventListener("click", async () => {
     $("lookup-result").textContent = done
       ? "Your booking is cancelled." + (DEPOSIT_ENABLED ? " If you paid a deposit, please contact the salon about it." : "")
       : "No upcoming booking matches that code and number.";
+    if (done && recall(DONE_KEY)?.code === code.toUpperCase()) {
+      remember(DONE_KEY, null);
+      $("book-result").textContent = "";
+      offerDeposit("book-pay", null);
+    }
     if (done) await showSlots();
   } catch (error) {
     $("lookup-result").textContent = messageFor(error);
@@ -272,6 +338,13 @@ $("cancel-button").addEventListener("click", async () => {
 });
 
 async function start() {
+  const draft = recall(DRAFT_KEY);
+  const done = recall(DONE_KEY);
+  if (done) {
+    $("book-result").textContent = done.text;
+    offerDeposit("book-pay", done.code, done.phone);
+  }
+  for (const id of ["name", "phone", "email"]) if (draft?.[id]) $(id).value = draft[id];
   const now = manilaNow();
   $("date").value = $("date").min = now.date;
   $("date").max = now.lastDate;
@@ -280,7 +353,9 @@ async function start() {
     stylists = await api("/rest/v1/stylists?select=id,name&status=eq.active&order=display_order");
     $("service").replaceChildren(...services.map((s) => new Option(s.name + " · " + s.minutes + " min · ₱" + Number(s.price), s.id)));
     $("stylist").replaceChildren(...stylists.map((s) => new Option(s.name, s.id)));
+    restoreChoices(draft);
     await showSlots();
+    restoreSlot(draft);
   } catch (error) {
     $("page-error").textContent = "Could not load the services. " + messageFor(error);
   }

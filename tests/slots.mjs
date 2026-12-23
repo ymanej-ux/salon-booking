@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 // slots.js is a plain browser script, so load it as text and pull the function out
 const source = readFileSync(new URL("../slots.js", import.meta.url), "utf8");
-const slotStates = new Function(source + "; return slotStates;")();
+const { slotStates, localPhone } = new Function(source + "; return { slotStates, localPhone };")();
 const commonSource = readFileSync(new URL("../common.js", import.meta.url), "utf8");
 const { manilaNow, rangeMin, toMinutes } = new Function(commonSource + "; return { manilaNow, rangeMin, toMinutes };")();
 
@@ -58,6 +58,11 @@ const n = manilaNow();
 check("manilaNow gives a date, minutes and a last day 14 days ahead",
   /^\d{4}-\d\d-\d\d$/.test(n.date) && n.minutes >= 0 && n.minutes < 1440 &&
   Math.round((Date.parse(n.lastDate) - Date.parse(n.date)) / 86400000) === 14, JSON.stringify(n));
+
+check("+63 phone number becomes 09...", localPhone("+63 917 123 4567") === "09171234567");
+check("63 without + becomes 09...", localPhone("639171234567") === "09171234567");
+check("number without the first 0 gets it", localPhone("9171234567") === "09171234567");
+check("a normal or wrong number is left as typed", localPhone("0917 123 4567") === "0917 123 4567" && localPhone("12345") === "12345");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
