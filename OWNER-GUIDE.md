@@ -36,7 +36,7 @@ A waiting booking already holds the time. Other customers cannot take it.
 3. Press **Sign in**.
 
 📸 **SCREENSHOT 1:** the "Owner sign in" form (empty, no email or password typed).
-<!-- ![Sign in form](docs/screenshots/01-sign-in.png) -->
+![Sign in form](docs/screenshots/01-sign-in.png)
 
 You stay signed in only while that tab is open. If it says "Please sign in again", just sign in again.
 
